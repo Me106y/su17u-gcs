@@ -245,6 +245,17 @@ class FlightService(QObject):
         dist = snap["distance_from_home_m"]
         if dist is not None and dist > self.cfg.max_distance_m:
             self._alert("critical", f"距起飞点 {dist:.0f}m，超过 {self.cfg.max_distance_m:.0f}m 限制")
+        # GPS 未定位提示：位置来自局部定位源（VIO/雷达）推算，不能用于导航
+        try:
+            gps_ready = int(t.get("fix_type") or 0) >= 3 and int(t.get("satellites") or 0) >= 6
+        except (TypeError, ValueError):
+            gps_ready = False
+        loc_src = str(t.get("location_source") or "")
+        if t["connected"] and not gps_ready and loc_src not in ("GPS", "RTK"):
+            self._alert("warn",
+                        f"当前无 GPS 定位（0/少量卫星，定位源 {loc_src or '未知'}）："
+                        "界面经纬度为局部定位推算值，不可用于导航/设点飞行",
+                        dedupe_s=60.0)
         if t["battery_pct"] is not None and 0 <= t["battery_pct"] < self.cfg.low_battery_pct:
             self._alert("critical", f"电量低：{t['battery_pct']}%")
         # 录制中磁盘空间检查（PRD FR-2：空间不足告警并停止录制）

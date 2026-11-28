@@ -87,6 +87,8 @@ py -m venv .venv --system-site-packages
 `/uav_control_main_1/control/location_source`（GPS=4 / MID360=10 / BSA_SLAM=11 …），操作前会二次确认。
 
 > 当前实测：机载定位源为 **MID360**，室内 **GPS 0 星 / fix=0** 属正常（无星）。
+> **重要**：定位源为 MID360/VIO 时，界面经纬度 = 机载固定全局原点 + 局部里程计，**不是实时 GPS**，
+> 可能出现"人在杭州、坐标显示成都"的情况（原点在成都）。界面会标红并提示"（非GPS推算）"。
 > 室外切到 GPS 后，界面 GPS 行会显示星数与经纬度。PX4 的 `EKF2_AID_MASK` / `EKF2_HGT_MODE` /
 > `GPS_1_CONFIG` 等飞控参数**不在私有协议范围内**，仍需官方 GCS 或 MAVLink 配置。
 

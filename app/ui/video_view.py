@@ -68,6 +68,12 @@ class VideoView(QWidget):
         volt = t.get("battery_voltage", 0) or 0
         lines.append(f"BAT {pct}%  {volt:.1f}V")
         lines.append(f"SAT {t.get('satellites', 0)}   MODE {t.get('mode', '--')}")
+        try:
+            gps_ready = int(t.get("fix_type") or 0) >= 3 and int(t.get("satellites") or 0) >= 6
+        except (TypeError, ValueError):
+            gps_ready = False
+        if not gps_ready:
+            lines.append(f"GPS 未定位（定位源 {t.get('location_source') or '--'}，经纬度为推算值）")
         ts = t.get("ts") or 0
         if ts and time.time() - ts > 2.0:
             lines.append("LINK LOST")

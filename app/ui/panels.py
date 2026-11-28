@@ -61,13 +61,23 @@ class StatusPanel(QWidget):
         s["armed"].setText("ARMED" if armed else "DISARMED")
         s["armed"].setStyleSheet("color:#e67e22;" if armed else "color:#888;")
         lat, lon = t.get("lat"), t.get("lon")
-        s["pos"].setText(f"{lat:.6f}, {lon:.6f}" if lat is not None and lon is not None else "--")
+        try:
+            gps_ready = int(t.get("fix_type") or 0) >= 3 and int(t.get("satellites") or 0) >= 6
+        except (TypeError, ValueError):
+            gps_ready = False
+        if lat is not None and lon is not None:
+            s["pos"].setText(f"{lat:.6f}, {lon:.6f}" if gps_ready else f"{lat:.6f}, {lon:.6f}（非GPS推算）")
+            s["pos"].setStyleSheet("" if gps_ready else "color:#e67e22;")
+        else:
+            s["pos"].setText("--")
+            s["pos"].setStyleSheet("")
         s["alt"].setText(f"{t.get('alt_rel'):.1f} m" if t.get("alt_rel") is not None else "--")
         s["speed"].setText(f"{float(t.get('groundspeed') or 0):.1f} m/s")
         s["att"].setText(f"{float(t.get('roll') or 0):.0f}° / {float(t.get('pitch') or 0):.0f}° / {float(t.get('yaw') or 0):.0f}°")
         s["battery"].setText(f"{t.get('battery_pct', -1)}%  {float(t.get('battery_voltage') or 0):.1f} V")
         fix = {0: "NO", 1: "NO", 2: "2D", 3: "3D", 4: "DGPS", 5: "RTK-F", 6: "RTK"}.get(int(t.get("fix_type") or 0), "--")
         s["gps"].setText(f"{t.get('satellites', 0)} 星 / {fix}")
+        s["gps"].setStyleSheet("color:#2e9e4f;" if gps_ready else "color:#c0392b;")
         s["loc"].setText(str(t.get("location_source") or "--"))
         prom = (snap.get("prometheus") or {}).get("control") or {}
         s["ctl"].setText(str(prom.get("control_state_name") or "--"))
