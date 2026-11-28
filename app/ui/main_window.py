@@ -24,6 +24,7 @@ from PyQt5.QtWidgets import (
 from app.config import Config
 from app.core.service import LINK_MODES, FlightService
 from app.ui.gps_ui import GpsConfigDialog
+from app.ui.video_source_ui import VideoSourceDialog
 from app.ui.mission_ui import MissionPanel
 from app.ui.panels import StatusPanel
 from app.ui.tile_map import MapView
@@ -105,6 +106,10 @@ class MainWindow(QMainWindow):
         self.act_osd.triggered.connect(self._on_osd)
         tb.addAction(self.act_osd)
 
+        self.act_video_source = QAction("视频源…", self)
+        self.act_video_source.triggered.connect(self._on_video_source)
+        tb.addAction(self.act_video_source)
+
         tb.addSeparator()
         self.act_mission = QAction("设点飞行", self)
         self.act_mission.triggered.connect(lambda: self.mission_panel.lat.setFocus())
@@ -169,6 +174,10 @@ class MainWindow(QMainWindow):
             idx = self.combo_link.findData(self.service.link_mode)
             self.combo_link.setCurrentIndex(idx)
         self._update_script_action()
+
+    def _on_video_source(self) -> None:
+        dlg = VideoSourceDialog(self.service, self)
+        dlg.exec_()
 
     def _on_gps_config(self) -> None:
         dlg = GpsConfigDialog(self.service, self)
@@ -296,9 +305,12 @@ class MainWindow(QMainWindow):
         snap = self.service.snapshot()
         v = snap["video"]
         link = (snap.get("link") or {}).get("name", self.service.link_mode)
+        src = snap.get("video_source") or self.service.cfg.rtsp_url
+        if len(src) > 52:
+            src = src[:49] + "..."
         self.status_label.setText(
-            f"API {snap['api']}   链路 {link}   视频 {v['state']} {v['fps']:.0f}fps 帧 {v['frames']}   "
-            f"会话 {snap['session_dir']}"
+            f"API {snap['api']}   链路 {link}   视频源 {src}   "
+            f"视频 {v['state']} {v['fps']:.0f}fps 帧 {v['frames']}"
         )
 
     def closeEvent(self, event) -> None:  # noqa: N802

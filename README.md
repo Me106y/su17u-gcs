@@ -124,6 +124,34 @@ py -m venv .venv --system-site-packages
 | 官方 GCS-Pro | UAV1 = 192.168.1.88:55555 配置正确；**视频流地址原为空**，已设为 `rtsp://192.168.1.99:1234/test.sdp` 并保存 |
 | 已知限制 | 官方 GCS 与 SU17-GCS 抢 55556；实测电量 12% 需充电 |
 
+## 视频源（在界面里直接看/改）
+
+- **状态栏常驻显示当前视频源**：`视频源 rtsp://192.168.1.99:1234/test.sdp`
+- 工具栏 **「视频源…」**：可查看、用 `ffprobe` 测试、修改后**热切换**（无需重启软件）
+- API：`GET /api/v1/video/source`、`POST /api/v1/video/source {"url": "rtsp://..."}`
+
+## GPS 启用记录（2026-11-28）
+
+已通过 MAVLink（`192.168.1.88:14555`）写入并重启生效：
+
+| 参数 | 原值 | 现值 | 说明 |
+| --- | --- | --- | --- |
+| `GPS_1_CONFIG` | 0 | **1** | 启用 GPS1 驱动 |
+| `GPS_1_GNSS` | 0 | **7** | GPS+SBAS+Galileo |
+| `GPS_2_CONFIG` | 0 | **1** | 同时启用 GPS2 驱动 |
+| `GPS_2_GNSS` | 0 | **7** | — |
+| `EKF2_AID_MASK` | 24 | 24 | **保持视觉定位**（未切 GPS，避免无星时定位失效） |
+| `EKF2_HGT_MODE` | 3 | 3 | 同上 |
+
+**当前仍显示 0 星 / 经纬度为推算值**，原因按可能性排序：
+1. 在**室内**，GPS 天线收不到星（最常见）；
+2. 飞控状态里出现 `Failure: Kill switch engaged` —— **遥控器 kill switch 处于打开状态**，需先解除；
+3. GPS 天线/接线问题（需现场检查）。
+
+**下一步（室外）**：到空旷处 → 看界面 GPS 星数是否上涨 → 星数 ≥10、fix=3D 后，再用
+「GPS 配置…」里的 EKF 参数或官方 GCS 切到 GPS 定位源（`EKF2_AID_MASK=1`、`EKF2_HGT_MODE=2`），
+并把工具栏「定位源」切到 GPS。
+
 ## 地图（WGS84）
 
 - 默认 **OpenStreetMap**；`config.json` 里 `map_provider` 可切 `osm` / `esri` / `tianditu`（天地图需填 `map_key`）。

@@ -461,6 +461,7 @@ class FlightService(QObject):
         snap = self.state.snapshot()
         snap["api"] = f"http://{self.cfg.api_host}:{self.cfg.api_port}"
         snap["recording"] = self.recorder.recording
+        snap["video_source"] = self.cfg.rtsp_url
         snap["checklist_ok"] = self.checklist_ok
         snap["link"] = self.link_summary()
         snap["gps_job"] = {"running": bool(self._gps_job and self._gps_job.isRunning()),
@@ -485,6 +486,29 @@ class FlightService(QObject):
             snap["telemetry"]["eta_s"] = eta
         snap["mission"] = mission
         return snap
+
+    def video_info(self) -> Dict[str, Any]:
+        return {"url": self.cfg.rtsp_url, "state": self.state.video.state,
+                "fps": self.state.video.fps, "frames": self.state.video.frames}
+
+    def set_rtsp_url(self, url: str) -> Dict[str, Any]:
+        """切换视频源并重启解码管线（不需要重启软件）。"""
+        url = (url or "").strip()
+        if not url.lower().startswith("rtsp://"):
+            return {"ok": False, "reason": "只支持 rtsp:// 地址"}
+        if url == self.cfg.rtsp_url:
+            return {"ok": True, "url": url, "unchanged": True}
+        self.flight_log.event("video_source", old=self.cfg.rtsp_url, new=url)
+        self.cfg.rtsp_url = url
+        # 重建视频管线
+        self.video.stop()
+        self.video.wait(3000)
+        self.video = VideoWorker(self.cfg)
+        self.video.frameReady.connect(self._on_frame)
+        self.video.statusChanged.connect(self._on_video_status)
+        self.video.start()
+        self._alert("info", f"视频源已切换: {url}", dedupe_s=0)
+        return {"ok": True, "url": url}
 
     def set_recording(self, on: bool) -> Dict[str, Any]:
         if on:

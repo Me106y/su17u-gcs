@@ -1,9 +1,9 @@
-﻿"""PX4 参数位模式与 GPS 参数计划（纯函数，不接触硬件）。"""
+"""PX4 参数位模式与 GPS 参数计划（纯函数，不接触硬件）。"""
 import struct
 
 from app.link.px4_link import (EKF2_AID_MASK_GPS, EKF2_AID_MASK_VISION, EKF2_HGT_MODE_GPS,
                                EKF2_HGT_MODE_VISION, GPS_1_CONFIG_ON, as_float, as_int,
-                               build_gps_plan)
+                               build_gps_plan, decode_int_param)
 
 
 def test_int_bit_pattern_roundtrip():
@@ -53,3 +53,21 @@ def test_plan_vision_restores_radar_config():
     changes = dict(plan.changes)
     assert changes["EKF2_AID_MASK"] == EKF2_AID_MASK_VISION
     assert changes["EKF2_HGT_MODE"] == EKF2_HGT_MODE_VISION
+
+
+def test_plan_driver_only_enables_gps_driver():
+    current = {"GPS_1_CONFIG": as_float(0), "GPS_1_GNSS": as_float(0),
+               "EKF2_AID_MASK": as_float(24), "EKF2_HGT_MODE": as_float(3)}
+    plan = build_gps_plan(current, "driver")
+    changes = dict(plan.changes)
+    assert changes == {"GPS_1_CONFIG": 1, "GPS_1_GNSS": 7}
+    assert "EKF2_AID_MASK" not in changes and "EKF2_HGT_MODE" not in changes
+
+def test_decode_int_param_handles_both_formats():
+    # float 位模式（PX4 回读整型参数的常见形式）
+    assert decode_int_param(as_float(24)) == 24
+    assert decode_int_param(as_float(115200)) == 115200
+    # 数值形式（实测 GPS_1_CONFIG 写入后回读为 1.0）
+    assert decode_int_param(1.0) == 1
+    assert decode_int_param(0.0) == 0
+    assert decode_int_param(None) is None

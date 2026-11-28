@@ -51,6 +51,22 @@ def as_float(value: int) -> float:
     return struct.unpack("<f", struct.pack("<i", int(value)))[0]
 
 
+def decode_int_param(raw: Optional[float]) -> Optional[int]:
+    """把 PX4 回读的整型参数解析成 int。
+
+    实测：不同参数回来的格式不一致——有的是 float 位模式（极小值，如 3.36e-44 = 24），
+    有的直接是数值（如 GPS_1_CONFIG 写入后回读 1.0）。规则：0 < |raw| < 1e-30 视为位模式。
+    """
+    if raw is None:
+        return None
+    raw = float(raw)
+    if raw == 0:
+        return 0
+    if 0 < abs(raw) < 1e-30:
+        return as_int(raw)
+    return int(round(raw))
+
+
 # ---------------------------------------------------------------- 参数读写（同步，短连接）
 class Px4ParamClient:
     """一次性短连接：读参数 / 写参数 / 重启。调用方负责线程。"""
@@ -66,7 +82,13 @@ class Px4ParamClient:
         self._conn = mavutil.mavlink_connection(
             f"udpout:{self.cfg.px4_host}:{self.cfg.px4_port}",
             source_system=255, source_component=190, timeout=1.0)
-        hb = self._conn.wait_heartbeat(timeout=8)
+        # udpout 必须先发 GCS 心跳，对端（PX4/mavlink-router）才会把数据回给我们
+        hb = None
+        deadline = time.time() + 10
+        while time.time() < deadline and hb is None:
+            self._conn.mav.heartbeat_send(self._mavutil.mavlink.MAV_TYPE_GCS,
+                                          self._mavutil.mavlink.MAV_AUTOPILOT_INVALID, 0, 0, 0)
+            hb = self._conn.recv_match(type="HEARTBEAT", blocking=True, timeout=1.0)
         if hb is None:
             raise TimeoutError(f"MAVLink 未收到飞控心跳 {self.cfg.px4_host}:{self.cfg.px4_port}")
         self.target_system = self._conn.target_system
@@ -89,6 +111,8 @@ class Px4ParamClient:
         got: Dict[str, float] = {}
         t_end = time.time() + timeout
         while time.time() < t_end and len(got) < len(names):
+            self._conn.mav.heartbeat_send(self._mavutil.mavlink.MAV_TYPE_GCS,
+                                          self._mavutil.mavlink.MAV_AUTOPILOT_INVALID, 0, 0, 0)
             msg = self._conn.recv_match(type=["PARAM_VALUE"], blocking=True, timeout=0.8)
             if msg is None:
                 continue
@@ -99,31 +123,42 @@ class Px4ParamClient:
 
     # ---- 写 ----
     def write_param(self, name: str, value: float, is_int: bool = True,
-                    timeout: float = 6.0) -> Tuple[bool, Optional[float]]:
+                    timeout: float = 8.0) -> Tuple[bool, Optional[float]]:
+        """写参数并主动回读校验。
+
+        实测要点（PX4）：PARAM_SET 的 param_value 要填**数值**（如 1.0），
+        而 PARAM_VALUE 回读给整型参数时是**float 位模式**（如 1.4e-45）。
+        两边格式不同，容易踩坑——所以这里发数值、回读后再按 int 解析校验。
+        """
         assert self._conn is not None
-        send_value = as_float(int(value)) if is_int else float(value)
+        send_value = float(int(value)) if is_int else float(value)
+        ptype = (self._mavutil.mavlink.MAV_PARAM_TYPE_INT32 if is_int
+                 else self._mavutil.mavlink.MAV_PARAM_TYPE_REAL32)
         self._conn.mav.param_set_send(self.target_system, self.target_component,
-                                      name.encode(), send_value,
-                                      self._mavutil.mavlink.MAV_PARAM_TYPE_REAL32)
-        # 等 PARAM_VALUE 回读确认
-        t_end = time.time() + timeout
-        while time.time() < t_end:
-            msg = self._conn.recv_match(type=["PARAM_VALUE"], blocking=True, timeout=0.8)
-            if msg is None:
-                continue
-            if msg.param_id.rstrip("\x00") == name:
-                read_back = float(msg.param_value)
-                ok = abs(read_back - send_value) < 1e-6 or (
-                    is_int and as_int(read_back) == int(value))
-                return ok, read_back
-        return False, None
+                                      name.encode(), send_value, ptype)
+        # 清掉积压消息，等待写入生效
+        time.sleep(0.8)
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            self._conn.mav.heartbeat_send(self._mavutil.mavlink.MAV_TYPE_GCS,
+                                          self._mavutil.mavlink.MAV_AUTOPILOT_INVALID, 0, 0, 0)
+            self._conn.recv_match(blocking=True, timeout=0.3)
+        # 主动回读
+        try:
+            back = self.read_params([name], timeout=5.0).get(name)
+        except Exception:  # noqa: BLE001
+            back = None
+        if back is None:
+            return False, None
+        ok = (decode_int_param(back) == int(value)) if is_int else (abs(back - send_value) < 1e-6)
+        return ok, back
 
     def write_params(self, plan: List[Tuple[str, int]]) -> List[Dict[str, Any]]:
         out = []
         for name, value in plan:
             ok, back = self.write_param(name, value, is_int=True)
             out.append({"name": name, "set": value, "ok": ok,
-                        "read_back": as_int(back) if (is_int and back is not None) else back})
+                        "read_back": as_int(back) if back is not None else None})
         return out
 
     # ---- 重启飞控 ----
@@ -150,9 +185,16 @@ class GpsModePlan:
 def build_gps_plan(current: Dict[str, float], target: str = "gps") -> GpsModePlan:
     """生成参数变更计划。只列出需要改的项；当前值用 int 重解释后比较。"""
     plan = GpsModePlan(target=target)
-    cur = {k: as_int(v) for k, v in current.items() if v is not None}
+    cur = {k: decode_int_param(v) for k, v in current.items() if v is not None}
 
-    if target == "gps":
+    if target == "driver":
+        # 仅启用 GPS 驱动（不改 EKF 定位源）：可在保持视觉/雷达定位的同时拿到卫星数/fix
+        if cur.get("GPS_1_CONFIG") != GPS_1_CONFIG_ON:
+            plan.changes.append(("GPS_1_CONFIG", GPS_1_CONFIG_ON))
+        if cur.get("GPS_1_GNSS") in (None, 0):
+            plan.changes.append(("GPS_1_GNSS", GPS_1_GNSS_ALL))
+        plan.notes.append("仅启用 GPS 驱动；EKF 仍使用当前定位源，改完需重启飞控")
+    elif target == "gps":
         if cur.get("GPS_1_CONFIG") != GPS_1_CONFIG_ON:
             plan.changes.append(("GPS_1_CONFIG", GPS_1_CONFIG_ON))
         if cur.get("GPS_1_GNSS") not in (GPS_1_GNSS_ALL, 3, 0):

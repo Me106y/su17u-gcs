@@ -20,6 +20,10 @@ class RecordRequest(BaseModel):
     action: str  # start | stop
 
 
+class VideoSourceRequest(BaseModel):
+    url: str
+
+
 class MissionRequest(BaseModel):
     lat: float
     lon: float
@@ -76,6 +80,17 @@ def create_app(service: FlightService, cfg: Config) -> FastAPI:
     @app.get("/api/v1/state")
     def state() -> Dict[str, Any]:
         return service.snapshot()
+
+    @app.get("/api/v1/video/source")
+    def video_source() -> Dict[str, Any]:
+        return {"ok": True, **service.video_info()}
+
+    @app.post("/api/v1/video/source")
+    def set_video_source(req: VideoSourceRequest) -> Dict[str, Any]:
+        res = service.set_rtsp_url(req.url)
+        if not res.get("ok"):
+            raise HTTPException(400, detail={"code": "BAD_REQUEST", "message": res.get("reason", "")})
+        return res
 
     @app.get("/api/v1/video/status")
     def video_status() -> Dict[str, Any]:

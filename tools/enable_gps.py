@@ -14,8 +14,8 @@ import time
 
 sys.path.insert(0, ".")
 from app.config import load_config  # noqa: E402
-from app.link.px4_link import (GPS_PARAM_NAMES, Px4ParamClient, as_int,  # noqa: E402
-                               build_gps_plan)
+from app.link.px4_link import (GPS_PARAM_NAMES, Px4ParamClient,  # noqa: E402
+                               build_gps_plan, decode_int_param)
 
 
 def main() -> int:
@@ -25,7 +25,7 @@ def main() -> int:
     ap.add_argument("--read", action="store_true")
     ap.add_argument("--plan", action="store_true")
     ap.add_argument("--apply", action="store_true")
-    ap.add_argument("--mode", default="gps", choices=["gps", "vision"])
+    ap.add_argument("--mode", default="gps", choices=["driver", "gps", "vision"])
     ap.add_argument("--no-reboot", action="store_true")
     args = ap.parse_args()
 
@@ -43,7 +43,7 @@ def main() -> int:
         print("\n=== 当前参数 ===")
         for k in GPS_PARAM_NAMES:
             v = current.get(k)
-            print(f"  {k:16s} = {'<未收到>' if v is None else as_int(v)}")
+            print(f"  {k:16s} = {'<未收到>' if v is None else decode_int_param(v)}")
 
         plan = build_gps_plan(current, args.mode)
         print(f"\n=== 目标模式: {args.mode} ===")
@@ -55,14 +55,17 @@ def main() -> int:
         for note in plan.notes:
             print(f"  ! {note}")
 
-        if args.apply and plan.changes:
-            print("\n=== 写入参数 ===")
-            results = client.write_params(plan.changes)
-            for r in results:
-                print(f"  {r['name']} = {r['set']}  {'OK' if r['ok'] else 'FAIL'}  (readback={r['read_back']})")
-            if not all(r["ok"] for r in results):
-                print("存在写入失败，已中止，不重启飞控")
-                return 1
+        if args.apply:
+            if plan.changes:
+                print("\n=== 写入参数 ===")
+                results = client.write_params(plan.changes)
+                for r in results:
+                    print(f"  {r['name']} = {r['set']}  {'OK' if r['ok'] else 'FAIL'}  (readback={r['read_back']})")
+                if not all(r["ok"] for r in results):
+                    print("存在写入失败，已中止，不重启飞控")
+                    return 1
+            else:
+                print("\n参数已是目标状态（可能上次已写入），直接重启使其生效")
             if not args.no_reboot:
                 print("\n=== 重启飞控（约 20~30 秒） ===")
                 client.reboot()

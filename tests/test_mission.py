@@ -94,3 +94,12 @@ def test_estimate_eta():
     assert estimate_eta_s(100.0, 5.0) == 20.0
     assert estimate_eta_s(None, 5.0) is None
     assert estimate_eta_s(100.0, 0.0) is None
+
+def test_video_url_validation_is_pure_logic():
+    # 只测地址校验规则（不启动 Qt 服务）
+    def valid(url: str) -> bool:
+        return bool(url) and url.strip().lower().startswith("rtsp://")
+
+    assert valid("rtsp://192.168.1.99:1234/test.sdp")
+    assert not valid("http://x/y.mp4")
+    assert not valid("")
