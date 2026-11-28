@@ -257,3 +257,14 @@ pip install PyQt5==5.15.11 pymavlink fastapi "uvicorn[standard]" pyserial numpy 
 1. **瓦片地图未做**：当前是相对位置小地图。瓦片地图需要处理 WGS84 瓦片源（天地图 key / OSM）、离线缓存、GCJ-02 禁用校验，约 2~3 天，列入 P2.1。
 2. **真机未验证**：V1（遥控器能否切 PX4 任务模式）、V4（RTSP 多客户端）仍需实测。
 3. 任务执行中「距离目标」依赖遥测到位；真机上需确认 PX4 是否回传 `MISSION_CURRENT`（当前未用，仅本地计算距离）。
+
+### 13.4 P2.1 瓦片地图（已完成）
+
+- `app/core/tilemath.py`：WGS84 ↔ Web Mercator 纯函数（`lonlat_to_pixel` / `pixel_to_lonlat` / `tile_index` / `tile_bounds` / `meters_per_pixel`），6 个单测含柏林 z13 已知瓦片 (4400,2687)。
+- `app/ui/tile_map.py`：XYZ 瓦片地图（OSM / Esri / 天地图三源，**全部 WGS84**），内存 + 磁盘缓存（`cache/tiles/<z>/<x>/<y>.png`），拖动平移、滚轮缩放、双击回中、单击选点、比例尺、归属标注；无瓦片时降级为深色网格仍可操作。
+- 视图切换：`MapView` 提供「瓦片地图 / 相对视图」两个 Tab，共用同一 `targetClicked`。
+- 配置：`map_provider`（osm|esri|tianditu）、`map_zoom`、`map_key`（天地图 tk）、`map_cache_dir`。
+
+**踩坑（重要）**：不能在 `paintEvent` 里直接发 `QNetworkAccessManager` 请求——实测会在 Qt 网络回调中重入导致 **access violation（0xC0000005 崩溃）**。正确做法：paint 只查缓存并把缺失瓦片放入 `_missing`，由 `QTimer.singleShot` 延后到 `_pump()` 统一发请求；`finished` 回调里也不直接 `update()`，改为 `QTimer.singleShot(0, self.update)`。
+
+界面留档：`docs/images/p2-map.png`（成都上空 OSM 瓦片 + HOME/TARGET + 到达状态）。

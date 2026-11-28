@@ -8,5 +8,10 @@
   "api_port": 8000,
   "max_distance_m": 300.0,
   "low_battery_pct": 25,
+  "arrival_radius_m": 3.0,
+  "map_provider": "osm",
+  "map_zoom": 17,
+  "map_key": "",
+  "map_cache_dir": "cache/tiles",
   "demo": false
 }

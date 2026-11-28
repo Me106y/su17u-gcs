@@ -1,4 +1,4 @@
-"""主窗口：视频 + 状态 + 告警。"""
+﻿"""主窗口：视频 + 状态 + 告警。"""
 from __future__ import annotations
 
 import logging
@@ -19,8 +19,9 @@ from PyQt5.QtWidgets import (
 
 from app.config import Config
 from app.core.service import FlightService
-from app.ui.mission_ui import MiniMap, MissionPanel
+from app.ui.mission_ui import MissionPanel
 from app.ui.panels import StatusPanel
+from app.ui.tile_map import MapView
 from app.ui.video_view import VideoView
 
 log = logging.getLogger(__name__)
@@ -52,12 +53,12 @@ class MainWindow(QMainWindow):
     def _build_ui(self) -> None:
         self.video = VideoView()
         self.status_panel = StatusPanel()
-        self.minimap = MiniMap()
+        self.map_view = MapView(self.cfg)
         self.mission_panel = MissionPanel(self.service, self.cfg)
 
         left = QSplitter(Qt.Vertical)
         left.addWidget(self.video)
-        left.addWidget(self.minimap)
+        left.addWidget(self.map_view)
         left.setSizes([520, 300])
 
         central = QSplitter(Qt.Horizontal)
@@ -72,7 +73,7 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.mission_panel)
         self.setCentralWidget(wrapper)
 
-        self.minimap.targetClicked.connect(self.mission_panel.set_target)
+        self.map_view.targetClicked.connect(self.mission_panel.set_target)
 
         self.status_label = QLabel("初始化…")
         self.status_label.setFont(QFont("Consolas", 9))
@@ -136,7 +137,7 @@ class MainWindow(QMainWindow):
         plane = (t.get("lat"), t.get("lon")) if t.get("lat") is not None else None
         tgt = (snap.get("mission") or {}).get("target") or {}
         target = (tgt.get("lat"), tgt.get("lon")) if tgt.get("lat") is not None else None
-        self.minimap.update_context(home_pt, plane, float(t.get("yaw") or 0.0), target)
+        self.map_view.update_context(home_pt, plane, float(t.get("yaw") or 0.0), target)
 
     def _on_video_status(self, status: dict) -> None:
         state = status.get("state")
@@ -160,3 +161,4 @@ class MainWindow(QMainWindow):
         except Exception:  # noqa: BLE001
             log.exception("停止服务失败")
         super().closeEvent(event)
+

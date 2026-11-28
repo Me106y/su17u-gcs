@@ -24,6 +24,12 @@ class Config:
     display_fps: int = 25
     video_restart_backoff_s: list = field(default_factory=lambda: [1, 2, 4, 8])
 
+    # ---- 地图（WGS84 瓦片）----
+    map_provider: str = "osm"          # osm | esri | tianditu（全部 WGS84；禁止 GCJ-02）
+    map_zoom: int = 17
+    map_key: str = ""                  # 天地图需要 tk
+    map_cache_dir: str = "cache/tiles"
+
     # ---- 服务 ----
     api_host: str = "127.0.0.1"
     api_port: int = 8000
@@ -49,8 +55,14 @@ class Config:
         p = Path(self.flights_dir)
         return p if p.is_absolute() else PROJECT_ROOT / p
 
+    @property
+    def map_cache_path(self) -> Path:
+        p = Path(self.map_cache_dir)
+        return p if p.is_absolute() else PROJECT_ROOT / p
+
     def ensure_dirs(self) -> None:
         self.flights_path.mkdir(parents=True, exist_ok=True)
+        self.map_cache_path.mkdir(parents=True, exist_ok=True)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

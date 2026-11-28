@@ -13,8 +13,8 @@
 | --- | --- | --- |
 | PRD v1.0 | ✅ 定稿 | 需求、约束、里程碑、验收用例、风险表 |
 | **P1 视频 + 遥测** | ✅ 代码完成，演示模式自测通过 | 待真机验证 AC-1~AC-4 |
-| **P2 GPS 设点飞行** | ✅ 主体完成（瓦片地图待 P2.1） | 校验/上传/到达/清单/告警/API 全部可用，演示模式端到端自测通过 |
-| P2.1 瓦片地图 | ⬜ 未开始 | WGS84 瓦片 + 离线缓存 |
+| **P2 GPS 设点飞行** | ✅ 完成（代码 + 演示模式端到端验证） | 校验/上传/到达/清单/告警/API/瓦片地图全部可用 |
+| **P2.1 瓦片地图** | ✅ 完成 | WGS84 瓦片（OSM/Esri/天地图）+ 磁盘缓存 + 离线降级 |
 | P3 Prometheus 协议 | ⬜ 未开始 | 协议已逆向完成，见 [docs/PROTOCOL.md](docs/PROTOCOL.md) |
 
 ## 快速开始
@@ -38,7 +38,13 @@ py -m venv .venv --system-site-packages
 .venv\Scripts\python.exe -m app.main --demo --selftest 20 --port 8765
 ```
 
-界面预览：[P1 视频+遥测](docs/images/p1-demo-ui.png) ｜ [P2 设点飞行](docs/images/p2-demo-mission.png)
+界面预览：[P1 视频+遥测](docs/images/p1-demo-ui.png) ｜ [P2 设点飞行](docs/images/p2-demo-mission.png) ｜ [P2 瓦片地图](docs/images/p2-map.png)
+
+## 地图（WGS84）
+
+- 默认 **OpenStreetMap**；`config.json` 里 `map_provider` 可切 `osm` / `esri` / `tianditu`（天地图需填 `map_key`）。
+- 瓦片缓存 `cache/tiles/<z>/<x>/<y>.png`，已浏览区域断网仍可显示；无瓦片时降级为网格视图仍可点击选点。
+- **禁止 GCJ-02 底图**（高德/腾讯/百度）：会与 GPS 产生 50~500m 系统性偏移（PRD 约束 C6）。
 
 ## HTTP API（供其他项目调用）
 
