@@ -13,7 +13,7 @@
     "map_zoom":  17,
     "map_key":  "",
     "map_cache_dir":  "cache/tiles",
-    "link_mode":  "mavlink",
+    "link_mode":  "prometheus",
     "prom_host":  "192.168.1.88",
     "prom_port":  55555,
     "prom_hb_port":  55556,

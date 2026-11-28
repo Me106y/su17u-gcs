@@ -39,6 +39,7 @@ class PromClient(QThread):
     scriptsUpdated = pyqtSignal(list)
     heartbeatInfo = pyqtSignal(dict)  # {count, cpu, temp, nodes, raw}
     paramsUpdated = pyqtSignal(dict)
+    locationSource = pyqtSignal(dict)   # {param, id, name}
 
     def __init__(self, cfg: Config, parent=None) -> None:
         super().__init__(parent)
@@ -48,9 +49,12 @@ class PromClient(QThread):
         self._send_lock = threading.Lock()
         self._last_hb = 0.0
         self._last_handshake = 0.0
+        self._last_state_ts = 0.0
         self._linked = False
         self._cmd_id = 0
         self._scripts: List[Dict[str, Any]] = []
+        self._last_params: Dict[str, Any] = {}
+        self._location_source: Dict[str, Any] = {}
         self._control: Dict[str, Any] = {}
         self._state: Dict[str, Any] = {
             "connected": False, "lat": None, "lon": None, "alt_rel": None, "alt_msl": None,
@@ -72,6 +76,13 @@ class PromClient(QThread):
 
     def send_script(self, cmd: str) -> None:
         self._enqueue(("script", cmd))
+
+    def set_ros_param(self, name: str, value: Any, value_type: int = 5) -> None:
+        """写一个机载 ROS 参数（PARAMSETTINGS module=6）。"""
+        self._enqueue(("param_set", [(name, value, value_type)]))
+
+    def request_param_search(self, keyword: str = "location_source") -> None:
+        self._enqueue(("param_search", keyword))
 
     def send_script_close(self, cmd: str) -> None:
         if cmd:
@@ -138,6 +149,12 @@ class PromClient(QThread):
                 self._cmd_id += 1
                 self._send(proto.MsgId.UAVCOMMAND, proto.p_hover_current(command_id=self._cmd_id))
                 self.missionEvent.emit({"type": "cleared", "result": 0})
+            elif kind == "param_set" and data:
+                ok = self._send(proto.MsgId.PARAMSETTINGS, proto.p_param_set(data))
+                self.textInfo.emit({"level": 0 if ok else 2,
+                                    "message": "参数已写入" if ok else "参数写入失败"})
+            elif kind == "param_search" and data:
+                self._send(proto.MsgId.PARAMSETTINGS, proto.p_param_search(str(data)), report_error=False)
             elif kind == "script" and data:
                 self._do_handshake()  # 脚本依赖已握手
                 self._send(proto.MsgId.MODESELECTION, proto.p_script(str(data)))
@@ -151,6 +168,7 @@ class PromClient(QThread):
             log.debug("丢弃非法帧: %s", exc)
             return
         if msg_id == proto.MsgId.UAVSTATE:
+            self._last_state_ts = time.time()
             st = proto.parse_uav_state(payload)
             self._state.update({k: v for k, v in st.items() if v is not None or k == "connected"})
             self._state["ts"] = time.time()
@@ -174,8 +192,14 @@ class PromClient(QThread):
             ti = proto.parse_text_info(payload)
             self.textInfo.emit(ti)
         elif msg_id == proto.MsgId.PARAMSETTINGS:
-            scripts = proto.scripts_from_params(payload)
-            self.paramsUpdated.emit(payload)
+            params = proto.parse_params(payload)
+            scripts = proto.scripts_from_params(params)
+            self.paramsUpdated.emit(params)
+            self._last_params = params
+            loc = proto.parse_location_source(params)
+            if loc and loc != self._location_source:
+                self._location_source = loc
+                self.locationSource.emit(loc)
             if scripts and scripts != self._scripts:
                 self._scripts = scripts
                 self.scriptsUpdated.emit(scripts)
@@ -249,7 +273,8 @@ class PromClient(QThread):
                     self._state["connected"] = False
                     self.linkChanged.emit(False)
                     log.warning("Prometheus 心跳超时（>%.1fs）", _HB_TIMEOUT_S)
-                if not self._linked:
+                # 心跳通了但还没有 UAVSTATE 时，继续周期握手（机载需要 selectId 才会开始推状态）
+                if not self._linked or now - self._last_state_ts > _HANDSHAKE_RETRY_S:
                     self._do_handshake()
         finally:
             for s in (udp, listener):

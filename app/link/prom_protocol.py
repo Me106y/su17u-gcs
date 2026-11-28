@@ -154,6 +154,64 @@ def p_hover_current(command_id: int = 1) -> Dict[str, Any]:
     return p_uav_command(agent_cmd=2, move_mode=0, command_id=command_id)
 
 
+#: Prometheus uav_control 定位源枚举（/uav_control_main_1/control/location_source）
+LOCATION_SOURCE_IDS = {
+    "MOCAP": 0, "T265": 1, "GAZEBO": 2, "FAKE_ODOM": 3, "GPS": 4, "RTK": 5,
+    "UWB": 6, "VINS": 7, "OPTICAL_FLOW": 8, "VIOBOT": 9, "MID360": 10, "BSA_SLAM": 11,
+}
+
+
+def p_param_set(params, module: int = 6) -> Dict[str, Any]:
+    """写 ROS 参数（PARAMSETTINGS，param_module=6 SEARCHMODIFY）。
+
+    params = [(name, value, type)]，type: 1 INT / 2 LONG / 3 FLOAT / 4 DOUBLE / 5 STRING / 6 BOOLEAN
+    参数名使用「按关键字搜索结果」返回的全名，例如
+    `/uav_control_main_1/control/location_source`。
+    """
+    d: Dict[str, Any] = {"param_module": module, "params_num": len(params)}
+    for i, (name, value, value_type) in enumerate(params):
+        d[f"params[{i}].type"] = value_type
+        d[f"params[{i}].param_name"] = name
+        d[f"params[{i}].param_value"] = str(value)
+    return d
+
+
+def p_param_search(keyword: str = "location_source", module: int = 5) -> Dict[str, Any]:
+    """按关键字搜索 ROS 参数（PARAMSETTINGS，param_module=5 SEARCH）。结果以 110 消息回传。"""
+    return {"param_module": module, "params_num": 1,
+            "params[0].type": 5, "params[0].param_name": keyword, "params[0].param_value": ""}
+
+
+def parse_params(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """把 PARAMSETTINGS 压平的 `params[i].param_name/value/type` 还原成 dict。"""
+    out: Dict[str, Any] = {}
+    i = 0
+    while f"params[{i}].param_name" in payload:
+        name = payload.get(f"params[{i}].param_name")
+        value = payload.get(f"params[{i}].param_value")
+        typ = payload.get(f"params[{i}].type")
+        if name:
+            out[str(name)] = {"value": value, "type": typ}
+        i += 1
+    out["_module"] = payload.get("param_module")
+    return out
+
+
+def parse_location_source(params: Dict[str, Any]) -> Dict[str, Any]:
+    """从参数 dict 里取定位源（返回 id 与名字）。"""
+    for name, item in params.items():
+        if name.endswith("control/location_source"):
+            try:
+                sid = int(float(item["value"]))
+            except (TypeError, ValueError, KeyError):
+                continue
+            return {"param": name, "id": sid, "name": _LOCATION_SOURCE_ID_NAME.get(sid, str(sid))}
+    return {}
+
+
+_LOCATION_SOURCE_ID_NAME = {v: k for k, v in LOCATION_SOURCE_IDS.items()}
+
+
 def p_mode_selection(mode: int = 1, select_id=(1,), use_mode: int = 0,
                      is_simulation: bool = False, swarm_num: int = 0,
                      cmd: str = "") -> Dict[str, Any]:

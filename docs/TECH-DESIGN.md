@@ -288,3 +288,28 @@ pip install PyQt5==5.15.11 pymavlink fastapi "uvicorn[standard]" pyserial numpy 
 - 51 个单测全部通过，其中 13 个覆盖协议编解码与解析、5 个覆盖客户端（含本地回环收发、坏帧忽略）
 - 官方模式启动冒烟：能绑定 55556 + 8889，向 `192.168.1.88:55555` 握手失败时如实告警、不崩溃（截图 `docs/images/prometheus-mode-idle.png`）
 - **真机 AC-10~AC-14 未验证**：需机载上线后按 `docs/PROTOCOL.md` 的抓包方案对拍
+
+## 15. 真机联调记录（2026-11-28，SU17 实机在线）
+
+### 15.1 结论
+
+| 项 | 实测 |
+| --- | --- |
+| 网络 | 本机 192.168.1.123/24；`.88` ICMP 不通但 **TCP 55555 通**；`.99` ping + RTSP 1234 通 |
+| 视频 | `rtsp://192.168.1.99:1234/test.sdp` → h264 1920×1080 25fps；SU17-GCS 解码 720p 显示 24.6fps |
+| 协议 | 心跳（TCP 55556）1Hz；UAVSTATE（UDP 8889）10Hz；UAVCONTROLSTATE/TEXTINFO/PARAMSETTINGS 正常 |
+| 关键参数 | `ground_station_ip=192.168.1.123`、`location_source=10(MID360)`、`ROBOT_ID=1`、`swarm_data_update_timeout=5` |
+| 遥测示例 | lat=30.785259, lon=103.861031, mode=ALTCTL, armed=False, batt=12%, GPS 0 星/fix=0, loc=MID360 |
+
+### 15.2 联调中修复的问题
+
+1. **握手只有一次不够**：机载要持续收到 MODESELECTION 才会推 UAVSTATE；改为「直到收到状态前每 3s 重发」。
+2. **官方模式误报"链路中断"**：原来用 UAVSTATE 时间戳判链路；官方模式应看心跳 → 仅在 mavlink 模式做该判断。
+3. **录制停止卡 8s**：RTSP `-c copy` 对 `q` 响应慢 → 等待 2s 后 terminate。
+4. **默认链路**：MAVLink UDP 1120 实测无数据 → 默认改为 prometheus。
+
+### 15.3 已实现但真机未验证的部分
+
+- 定位源切换（写 ROS 参数）：代码与接口已就绪，室内切 GPS 无意义，需室外验证。
+- 设点飞行（LAT_LON_ALT）：未执行（需飞手在场、电池 ≥40%、检查清单；当前电量 12%）。
+- 功能脚本：该固件未下发 `load_functional_script/btnN` 参数表，脚本列表为空（接口已就绪）。

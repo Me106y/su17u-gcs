@@ -42,6 +42,18 @@ class ScriptRequest(BaseModel):
     confirm: bool = False
 
 
+class LocationSourceRequest(BaseModel):
+    source: Any      # "GPS" / "MID360" / 4 / 10 ...
+    confirm: bool = False
+
+
+class ParamRequest(BaseModel):
+    name: str
+    value: Any
+    value_type: int = 5
+    confirm: bool = False
+
+
 def create_app(service: FlightService, cfg: Config) -> FastAPI:
     app = FastAPI(title="SU17U-GCS", version="0.1.0")
 
@@ -145,6 +157,29 @@ def create_app(service: FlightService, cfg: Config) -> FastAPI:
             raise HTTPException(409, detail={"code": "WRONG_LINK_MODE",
                                              "message": "仅 Prometheus 协议模式可用"})
         return {"ok": True, "scripts": service.prom_scripts}
+
+    @app.get("/api/v1/prometheus/params")
+    def prom_params() -> Dict[str, Any]:
+        snap = service.snapshot()
+        return {"ok": True, **(snap.get("prometheus") or {})}
+
+    @app.post("/api/v1/prometheus/location-source")
+    def prom_location_source(req: LocationSourceRequest) -> Dict[str, Any]:
+        if not req.confirm:
+            raise HTTPException(400, detail={"code": "CONFIRM_REQUIRED", "message": "需要 confirm=true"})
+        res = service.switch_location_source(req.source)
+        if not res.get("ok"):
+            raise HTTPException(400, detail={"code": "BAD_REQUEST", "message": res.get("reason", "")})
+        return res
+
+    @app.post("/api/v1/prometheus/param")
+    def prom_set_param(req: ParamRequest) -> Dict[str, Any]:
+        if not req.confirm:
+            raise HTTPException(400, detail={"code": "CONFIRM_REQUIRED", "message": "需要 confirm=true"})
+        if service.link_mode != "prometheus":
+            raise HTTPException(409, detail={"code": "WRONG_LINK_MODE", "message": "仅 Prometheus 协议模式可用"})
+        service.link.set_ros_param(req.name, req.value, req.value_type)
+        return {"ok": True}
 
     @app.post("/api/v1/prometheus/script")
     def prom_run_script(req: ScriptRequest) -> Dict[str, Any]:

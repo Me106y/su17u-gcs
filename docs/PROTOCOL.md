@@ -91,3 +91,14 @@ Follow TCP Stream 可直接看到明文 JSON 载荷；配合官方地面站连�
 - 完整研究材料与可运行 Python 参考实现（帧编解码 + CRC + asyncio 客户端）在本会话工作区
   `research/prom-protocol/`（`PROTOCOL.md` 750 行、`tools/prom_protocol.py`、`tools/prom_client.py`）。
 - P3 开工时将其中的编解码器移植进 `app/link/prom_protocol.py`，并补 `tests/test_protocol_codec.py` 与 DLL 对拍。
+
+## 9. 真机实测补充（2026-11-28）
+
+- 机载参数（PARAMSETTINGS 110）示例：`/communication_bridge/ground_station_ip=192.168.1.123`、
+  `/uav_control_main_1/control/location_source=10`（MID360）、`ROBOT_ID=1`。
+- **参数读写**：`PARAMSETTINGS(110)`，`param_module=6`（SEARCHMODIFY）写、`=5`（SEARCH）查；
+  压平 key 形如 `params[0].param_name/value/type`。
+- **定位源**：`/uav_control_main_1/control/location_source`
+  （MOCAP=0 / T265=1 / GAZEBO=2 / FAKE_ODOM=3 / GPS=4 / RTK=5 / UWB=6 / VINS=7 / OPTICAL_FLOW=8 / VIOBOT=9 / MID360=10 / BSA_SLAM=11）。
+  注意：该参数只影响机载 `uav_control` 使用哪路里程计；PX4 的 EKF2/GPS 参数需另经 MAVLink 配置。
+- 握手后机载会主动推送 110（module=1/2），但**必须持续收到 UAVSTATE 才算状态正常**；实测需要周期重发 MODESELECTION。

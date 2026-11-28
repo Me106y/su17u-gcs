@@ -116,3 +116,36 @@ def test_target_command_is_lat_lon_alt_move():
     assert p["latitude"] == 30.5 and p["longitude"] == 104.0
     # 绝不允许出现 1(Init)/3(Land) 这类危险指令被构造出来
     assert p["Agent_CMD"] not in (1, 3)
+
+
+def test_cross_check_with_reference_implementation():
+    """与独立参考实现（tools/prom_protocol.py）逐字节对拍（对应 PRD AC-14 的离线部分）。"""
+    from tools import prom_protocol as ref
+
+    cases = [
+        (proto.MsgId.UAVCOMMAND, proto.p_lat_lon_alt(30.5728, 104.0668, 5.0)),
+        (proto.MsgId.MODESELECTION, proto.p_script("/home/amov/x.sh")),
+        (proto.MsgId.HEARTBEAT, {"count": 1, "message": "CPUUsage:1"}),
+    ]
+    for mid, payload in cases:
+        ours = proto.encode(mid, payload, robot_id=1)
+        theirs = ref.encode(mid, payload, robot_id=1)
+        assert ours == theirs, f"frame mismatch for msg {mid}"
+        assert proto.decode(ours) == ref.decode(theirs)
+
+def test_param_set_and_parse_roundtrip():
+    payload = proto.p_param_set([("/uav_control_main_1/control/location_source", 4, 1)])
+    assert payload["param_module"] == 6
+    assert payload["params[0].param_name"].endswith("location_source")
+    assert payload["params[0].param_value"] == "4"
+    flat = proto.parse_params({"param_module": 6, "params_num": 1,
+                               "params[0].param_name": "/uav_control_main_1/control/location_source",
+                               "params[0].param_value": "10", "params[0].type": 1})
+    loc = proto.parse_location_source(flat)
+    assert loc["id"] == 10 and loc["name"] == "MID360"
+
+
+def test_location_source_enum():
+    assert proto.LOCATION_SOURCE_IDS["GPS"] == 4
+    assert proto.LOCATION_SOURCE_IDS["MID360"] == 10
+    assert proto.LOCATION_SOURCE_IDS["BSA_SLAM"] == 11

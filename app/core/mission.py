@@ -94,6 +94,13 @@ def build_mission_items(target: MissionTarget) -> List[Dict[str, Any]]:
     }]
 
 
+def estimate_eta_s(distance_m: Optional[float], speed_mps: float) -> Optional[float]:
+    """按巡航速度粗估剩余时间（秒）。速度非法或距离未知时返回 None（不伪造）。"""
+    if distance_m is None or speed_mps is None or speed_mps < 0.3:
+        return None
+    return float(distance_m) / float(speed_mps)
+
+
 def distance_to_target(target: MissionTarget, snap: Dict[str, Any]) -> Optional[float]:
     t = snap.get("telemetry", {})
     lat, lon = t.get("lat"), t.get("lon")

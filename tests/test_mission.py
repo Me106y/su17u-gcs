@@ -86,3 +86,11 @@ def test_distance_to_target():
     tgt = MissionTarget(lat=30.5738, lon=104.0668)
     d = distance_to_target(tgt, _snap())
     assert d is not None and 100 < d < 120
+
+
+def test_estimate_eta():
+    from app.core.mission import estimate_eta_s
+
+    assert estimate_eta_s(100.0, 5.0) == 20.0
+    assert estimate_eta_s(None, 5.0) is None
+    assert estimate_eta_s(100.0, 0.0) is None

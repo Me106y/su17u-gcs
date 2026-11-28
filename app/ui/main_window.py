@@ -120,6 +120,15 @@ class MainWindow(QMainWindow):
         self.combo_link.currentIndexChanged.connect(self._on_link_mode_changed)
         tb.addWidget(self.combo_link)
 
+        tb.addWidget(QLabel(" 定位源: "))
+        self.combo_loc = QComboBox()
+        for loc_name in ("GPS", "MID360", "BSA_SLAM", "MOCAP", "T265", "RTK", "UWB", "VINS"):
+            self.combo_loc.addItem(loc_name, loc_name)
+        tb.addWidget(self.combo_loc)
+        self.act_loc = QAction("切换定位源", self)
+        self.act_loc.triggered.connect(self._on_switch_location)
+        tb.addAction(self.act_loc)
+
         self.act_scripts = QAction("功能脚本", self)
         self.act_scripts.triggered.connect(self._on_scripts)
         tb.addAction(self.act_scripts)
@@ -131,6 +140,8 @@ class MainWindow(QMainWindow):
     def _update_script_action(self) -> None:
         enabled = self.service.link_mode == "prometheus"
         self.act_scripts.setEnabled(enabled)
+        self.act_loc.setEnabled(enabled)
+        self.combo_loc.setEnabled(enabled)
         self.act_scripts.setText(f"功能脚本({len(self.service.prom_scripts)})" if enabled else "功能脚本（官方模式）")
 
     def _on_link_mode_changed(self, _index: int) -> None:
@@ -153,6 +164,32 @@ class MainWindow(QMainWindow):
             idx = self.combo_link.findData(self.service.link_mode)
             self.combo_link.setCurrentIndex(idx)
         self._update_script_action()
+
+    def _on_switch_location(self) -> None:
+        name = self.combo_loc.currentData()
+        cur = self._current_location_name()
+        if name == cur:
+            QMessageBox.information(self, "定位源", f"当前已是 {cur}，无需切换。")
+            return
+        text = (f"即将把机载定位源从 {cur or '未知'} 切换为 {name}。\n\n"
+                "注意：\n"
+                "· 必须在**飞机落地、未解锁**时操作；切换后位置可能跳变；\n"
+                "· 切换后请确认定位数据正常再起飞；\n"
+                "· GPS 需室外有星（室内 0 星属正常）；PX4 EKF2/GPS 参数仍需官方 GCS 配置。\n\n确认切换？")
+        if QMessageBox.question(self, "切换定位源", text) != QMessageBox.Yes:
+            return
+        res = self.service.switch_location_source(name)
+        if res.get("ok"):
+            self.statusBar().showMessage(f"已请求切换定位源: {res.get('name')}（id={res.get('id')}）", 8000)
+        else:
+            QMessageBox.warning(self, "切换失败", res.get("reason", ""))
+
+    def _current_location_name(self) -> Optional[str]:
+        snap = self.service.snapshot()
+        loc = (snap.get("prometheus") or {}).get("location") or {}
+        if loc.get("name"):
+            return str(loc["name"])
+        return snap["telemetry"].get("location_source")
 
     def _on_scripts(self) -> None:
         scripts = self.service.prom_scripts
@@ -236,7 +273,17 @@ class MainWindow(QMainWindow):
     def _on_link(self, connected: bool) -> None:
         self.statusBar().showMessage("链路已连接" if connected else "链路断开", 4000)
 
+    def _sync_location_combo(self) -> None:
+        cur = self._current_location_name()
+        if cur:
+            idx = self.combo_loc.findData(cur)
+            if idx >= 0 and idx != self.combo_loc.currentIndex():
+                self.combo_loc.blockSignals(True)
+                self.combo_loc.setCurrentIndex(idx)
+                self.combo_loc.blockSignals(False)
+
     def _refresh_statusbar(self) -> None:
+        self._sync_location_combo()
         snap = self.service.snapshot()
         v = snap["video"]
         link = (snap.get("link") or {}).get("name", self.service.link_mode)

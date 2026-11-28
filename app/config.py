@@ -18,7 +18,7 @@ class Config:
     telemetry_log_hz: float = 10.0
 
     # ---- 链路模式（P3）----
-    link_mode: str = "mavlink"       # mavlink | prometheus
+    link_mode: str = "prometheus"    # mavlink | prometheus（本机 SU17 实测走官方协议）
     prom_host: str = "192.168.1.88"
     prom_port: int = 55555           # 地→机 TCP（一连接一帧）
     prom_hb_port: int = 55556        # 机→地 TCP 心跳（必须监听）

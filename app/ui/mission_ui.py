@@ -303,6 +303,9 @@ class MissionPanel(QWidget):
             parts.insert(0, f"目标：{tgt.get('lat', 0):.6f}, {tgt.get('lon', 0):.6f}")
         if d is not None:
             parts.append(f"距目标：{d:.0f} m")
+        eta = m.get("eta_s")
+        if eta is not None:
+            parts.append(f"预计 {eta:.0f}s")
         if m.get("message"):
             parts.append(m["message"])
         self.status.setText("    |    ".join(parts))

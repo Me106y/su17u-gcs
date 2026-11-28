@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import shutil
 import time
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -10,7 +11,8 @@ from PyQt5.QtCore import QObject, QTimer, pyqtSignal
 
 from app.config import Config
 from app.core.flight_log import FlightLog
-from app.core.mission import MissionTarget, build_mission_items, distance_to_target, validate_target
+from app.core.mission import (MissionTarget, build_mission_items, distance_to_target, estimate_eta_s,
+                               validate_target)
 from app.core.state import FlightState, Telemetry
 from app.link.mavlink_client import MavlinkWorker
 from app.link.prom_client import PromClient
@@ -64,6 +66,7 @@ class FlightService(QObject):
         self.prom_heartbeat: Dict[str, Any] = {}
         self.prom_scripts: list = []
         self.prom_params: Dict[str, Any] = {}
+        self.prom_location: Dict[str, Any] = {}
         self._create_link()
 
         self._last_image = None
@@ -91,6 +94,7 @@ class FlightService(QObject):
             worker.scriptsUpdated.connect(self._on_scripts)
             worker.heartbeatInfo.connect(self._on_heartbeat)
             worker.paramsUpdated.connect(self._on_params)
+            worker.locationSource.connect(self._on_location_source)
             self.prom = worker
         else:
             worker = MavlinkWorker(self.cfg)
@@ -128,8 +132,27 @@ class FlightService(QObject):
         return {"mode": self.link_mode, "name": LINK_MODES.get(self.link_mode, self.link_mode)}
 
     # ------------------------------------------------------------------
+    def _cleanup_old_flights(self) -> None:
+        """按 log_keep_days 清理历史飞行目录（PRD §7 可观测性）。"""
+        keep_s = max(1, int(self.cfg.log_keep_days)) * 86400
+        cutoff = time.time() - keep_s
+        try:
+            for d in self.cfg.flights_path.iterdir():
+                if d.is_dir() and d.stat().st_mtime < cutoff:
+                    shutil.rmtree(d, ignore_errors=True)
+                    log.info("清理过期飞行目录: %s", d)
+        except OSError:
+            log.debug("清理旧飞行目录失败", exc_info=True)
+
+    def _disk_free_bytes(self) -> int:
+        try:
+            return shutil.disk_usage(self.session_dir).free
+        except OSError:
+            return -1
+
     def start(self) -> None:
         log.info("会话目录: %s", self.session_dir)
+        self._cleanup_old_flights()
         self.flight_log.event("session_start",
                               api=f"{self.cfg.api_host}:{self.cfg.api_port}")
         self.video.start()
@@ -217,13 +240,19 @@ class FlightService(QObject):
         snap = self.state.snapshot()
         t = snap["telemetry"]
         age = snap["telemetry_age_s"]
-        if t["connected"] and age is not None and age > self.cfg.link_timeout_s:
+        if self.link_mode == "mavlink" and t["connected"] and age is not None and age > self.cfg.link_timeout_s:
             self._alert("critical", f"链路中断 {age:.1f}s")
         dist = snap["distance_from_home_m"]
         if dist is not None and dist > self.cfg.max_distance_m:
             self._alert("critical", f"距起飞点 {dist:.0f}m，超过 {self.cfg.max_distance_m:.0f}m 限制")
         if t["battery_pct"] is not None and 0 <= t["battery_pct"] < self.cfg.low_battery_pct:
             self._alert("critical", f"电量低：{t['battery_pct']}%")
+        # 录制中磁盘空间检查（PRD FR-2：空间不足告警并停止录制）
+        if self.recorder.recording:
+            free = self._disk_free_bytes()
+            if 0 <= free < 500 * 1024 * 1024:
+                self._alert("critical", f"磁盘剩余 {free / 1024 / 1024:.0f}MB，已停止录制", dedupe_s=30.0)
+                self.set_recording(False)
         # 任务进行中：更新距目标距离 + 到达判定
         tgt = self.mission.get("target")
         if tgt:
@@ -333,6 +362,42 @@ class FlightService(QObject):
     def _on_params(self, params: Dict[str, Any]) -> None:
         self.prom_params = dict(params)
 
+    def _on_location_source(self, loc: Dict[str, Any]) -> None:
+        self.prom_location = dict(loc)
+        self.flight_log.event("location_source", **loc)
+        self._alert("info", f"机载定位源 = {loc.get('name')}（id={loc.get('id')}）", dedupe_s=5.0)
+
+    def switch_location_source(self, name_or_id: Any) -> Dict[str, Any]:
+        """切换机载定位源（写 ROS 参数 /uav_control_main_1/control/location_source）。
+
+        注意：这是官方「定位源切换」的 ROS 参数部分；PX4 EKF2/GPS 参数（AID_MASK/HGT_MODE/GPS_1_CONFIG）
+        仍需由官方 GCS 或 MAVLink 配置，切换后请确认定位数据正常再飞。
+        """
+        from app.link import prom_protocol as proto
+
+        if self.link_mode != "prometheus":
+            return {"ok": False, "reason": "仅 Prometheus 协议模式支持定位源切换"}
+        if isinstance(name_or_id, str) and name_or_id.strip().upper() in proto.LOCATION_SOURCE_IDS:
+            sid = proto.LOCATION_SOURCE_IDS[name_or_id.strip().upper()]
+            name = name_or_id.strip().upper()
+        else:
+            try:
+                sid = int(name_or_id)
+                name = {v: k for k, v in proto.LOCATION_SOURCE_IDS.items()}.get(sid, str(sid))
+            except (TypeError, ValueError):
+                return {"ok": False, "reason": f"未知定位源: {name_or_id}"}
+        self.flight_log.event("switch_location_source", id=sid, name=name)
+        self.link.set_ros_param("/uav_control_main_1/control/location_source", sid, 1)  # type 1 = INT
+        self.link.request_param_search("location_source")
+        self._alert("warn", f"已请求切换定位源为 {name}（id={sid}），请确认定位数据正常", dedupe_s=0)
+        return {"ok": True, "id": sid, "name": name}
+
+    def refresh_params(self) -> Dict[str, Any]:
+        if self.link_mode != "prometheus":
+            return {"ok": False, "reason": "仅 Prometheus 协议模式可用"}
+        self.link.request_param_search("location_source")
+        return {"ok": True}
+
     def send_script(self, cmd: str) -> Dict[str, Any]:
         """执行机载「功能脚本」（等同官方 GCS 点击功能脚本按钮）。C3：只触发既有脚本。"""
         if self.link_mode != "prometheus":
@@ -356,13 +421,18 @@ class FlightService(QObject):
                 "heartbeat": self.prom_heartbeat,
                 "scripts": self.prom_scripts,
                 "text": self.prom_text[-5:],
+                "location": self.prom_location,
+                "params": {k: v for k, v in self.prom_params.items() if k != "_module"},
             }
         mission = dict(self.mission)
         tgt = mission.get("target")
         if tgt:
             d = distance_to_target(MissionTarget(**tgt), snap)
             mission["distance"] = d
+            eta = estimate_eta_s(d, float(tgt.get("speed") or 0.0))
+            mission["eta_s"] = eta
             snap["telemetry"]["distance_to_target_m"] = d
+            snap["telemetry"]["eta_s"] = eta
         snap["mission"] = mission
         return snap
 
@@ -370,7 +440,11 @@ class FlightService(QObject):
         if on:
             if self.recorder.recording:
                 return {"recording": True, "path": str(self.recorder.path)}
-            path = self.recorder.start()
+            try:
+                path = self.recorder.start()
+            except Exception as exc:  # noqa: BLE001
+                self._alert("critical", f"无法开始录制：{exc}", dedupe_s=0)
+                return {"recording": False, "error": str(exc)}
             self.flight_log.event("record_start", path=str(path))
             self.state.update_video(recording=True, record_path=str(path))
             log.info("录制开始: %s", path)

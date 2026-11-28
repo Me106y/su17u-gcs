@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -32,6 +33,9 @@ class Recorder:
         return self._path
 
     def start(self, path: Optional[Path] = None) -> Path:
+        free = shutil.disk_usage(self.session_dir).free
+        if free < 1024 * 1024 * 1024:
+            raise RuntimeError(f"磁盘剩余空间不足（{free / 1024 / 1024:.0f}MB < 1GB），已拒绝开始录制")
         if self.recording:
             assert self._path is not None
             return self._path
@@ -63,7 +67,7 @@ class Recorder:
             if proc.poll() is None and proc.stdin is not None:
                 proc.stdin.write(b"q")
                 proc.stdin.flush()
-                proc.wait(timeout=8)
+                proc.wait(timeout=2)
         except Exception:  # noqa: BLE001 - 退出 ffmpeg 的兜底
             log.warning("录制进程未优雅退出，强制结束", exc_info=True)
         finally:
