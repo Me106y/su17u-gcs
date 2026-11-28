@@ -73,7 +73,11 @@ class VideoView(QWidget):
         except (TypeError, ValueError):
             gps_ready = False
         if not gps_ready:
-            lines.append(f"GPS 未定位（定位源 {t.get('location_source') or '--'}，经纬度为推算值）")
+            src = t.get("location_source") or "--"
+            if src in ("GPS", "RTK"):
+                lines.append(f"GPS 定位源已选（{src}），但无卫星/无 fix，经纬度不可用")
+            else:
+                lines.append(f"GPS 未定位（定位源 {src}，经纬度为推算值）")
         ts = t.get("ts") or 0
         if ts and time.time() - ts > 2.0:
             lines.append("LINK LOST")

@@ -66,7 +66,13 @@ class StatusPanel(QWidget):
         except (TypeError, ValueError):
             gps_ready = False
         if lat is not None and lon is not None:
-            s["pos"].setText(f"{lat:.6f}, {lon:.6f}" if gps_ready else f"{lat:.6f}, {lon:.6f}（非GPS推算）")
+            src = str(t.get("location_source") or "")
+            if gps_ready:
+                s["pos"].setText(f"{lat:.6f}, {lon:.6f}")
+            elif src in ("GPS", "RTK"):
+                s["pos"].setText(f"{lat:.6f}, {lon:.6f}（GPS未定位）")
+            else:
+                s["pos"].setText(f"{lat:.6f}, {lon:.6f}（非GPS推算）")
             s["pos"].setStyleSheet("" if gps_ready else "color:#e67e22;")
         else:
             s["pos"].setText("--")

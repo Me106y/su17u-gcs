@@ -148,9 +148,22 @@ py -m venv .venv --system-site-packages
 2. 飞控状态里出现 `Failure: Kill switch engaged` —— **遥控器 kill switch 处于打开状态**，需先解除；
 3. GPS 天线/接线问题（需现场检查）。
 
-**下一步（室外）**：到空旷处 → 看界面 GPS 星数是否上涨 → 星数 ≥10、fix=3D 后，再用
-「GPS 配置…」里的 EKF 参数或官方 GCS 切到 GPS 定位源（`EKF2_AID_MASK=1`、`EKF2_HGT_MODE=2`），
-并把工具栏「定位源」切到 GPS。
+### 已切到 GPS（2026-11-28 19:10）
+
+- 飞控：`EKF2_AID_MASK=1`（GPS）、`EKF2_HGT_MODE=2`（GPS）、`GPS_1_CONFIG=1`、`GPS_2_CONFIG=1`
+- 机载 ROS 参数：`/uav_control_main_1/control/location_source = 4`（GPS），界面「定位源」已显示 GPS
+- 结果：**室内 0 星 / fix=0**，经纬度不可用（界面已标注「GPS未定位」并告警）
+
+⚠️ 现在是 GPS 定位模式且**没有卫星**，**室内不要起飞**（无有效位置）。
+到室外空旷处等星数 ≥10、fix=3D 后即可正常使用 GPS 位置。
+
+**回退到视觉/雷达（室内用）**：
+
+```powershell
+# 1) 飞控切回视觉模式（会重启飞控）
+.venv\Scripts\python.exe tools\enable_gps.py --apply --mode vision
+# 2) 机载定位源切回 MID360（界面「定位源」选 MID360 → 切换定位源，或调 API）
+```
 
 ## 地图（WGS84）
 

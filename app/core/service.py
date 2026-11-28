@@ -288,11 +288,14 @@ class FlightService(QObject):
         except (TypeError, ValueError):
             gps_ready = False
         loc_src = str(t.get("location_source") or "")
-        if t["connected"] and not gps_ready and loc_src not in ("GPS", "RTK"):
-            self._alert("warn",
-                        f"当前无 GPS 定位（0/少量卫星，定位源 {loc_src or '未知'}）："
-                        "界面经纬度为局部定位推算值，不可用于导航/设点飞行",
-                        dedupe_s=60.0)
+        if t["connected"] and not gps_ready:
+            if loc_src in ("GPS", "RTK"):
+                msg = (f"GPS 定位源已选（{loc_src}），但当前无卫星/无 fix（{t.get('satellites')} 星）："
+                       "经纬度不可用，请到室外等待定位或切回 MID360/视觉定位")
+            else:
+                msg = (f"当前无 GPS 定位（{t.get('satellites')} 星，定位源 {loc_src or '未知'}）："
+                       "界面经纬度为局部定位推算值，不可用于导航/设点飞行")
+            self._alert("warn", msg, dedupe_s=60.0)
         if t["battery_pct"] is not None and 0 <= t["battery_pct"] < self.cfg.low_battery_pct:
             self._alert("critical", f"电量低：{t['battery_pct']}%")
         # 录制中磁盘空间检查（PRD FR-2：空间不足告警并停止录制）
