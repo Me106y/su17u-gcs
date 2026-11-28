@@ -25,6 +25,10 @@ class Config:
     prom_udp_port: int = 8889        # 机→地 UDP 遥测
     prom_uav_id: int = 1
 
+    # ---- PX4 MAVLink（参数/任务；实测端点为 14555）----
+    px4_host: str = "192.168.1.88"
+    px4_port: int = 14555
+
     # ---- 视频 ----
     rtsp_url: str = "rtsp://192.168.1.99:1234/test.sdp"
     display_width: int = 1280

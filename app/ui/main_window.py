@@ -23,6 +23,7 @@ from PyQt5.QtWidgets import (
 
 from app.config import Config
 from app.core.service import LINK_MODES, FlightService
+from app.ui.gps_ui import GpsConfigDialog
 from app.ui.mission_ui import MissionPanel
 from app.ui.panels import StatusPanel
 from app.ui.tile_map import MapView
@@ -129,6 +130,10 @@ class MainWindow(QMainWindow):
         self.act_loc.triggered.connect(self._on_switch_location)
         tb.addAction(self.act_loc)
 
+        self.act_gps = QAction("GPS 配置…", self)
+        self.act_gps.triggered.connect(self._on_gps_config)
+        tb.addAction(self.act_gps)
+
         self.act_scripts = QAction("功能脚本", self)
         self.act_scripts.triggered.connect(self._on_scripts)
         tb.addAction(self.act_scripts)
@@ -164,6 +169,10 @@ class MainWindow(QMainWindow):
             idx = self.combo_link.findData(self.service.link_mode)
             self.combo_link.setCurrentIndex(idx)
         self._update_script_action()
+
+    def _on_gps_config(self) -> None:
+        dlg = GpsConfigDialog(self.service, self)
+        dlg.exec_()
 
     def _on_switch_location(self) -> None:
         name = self.combo_loc.currentData()

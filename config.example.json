@@ -18,5 +18,7 @@
     "prom_port":  55555,
     "prom_hb_port":  55556,
     "prom_udp_port":  8889,
-    "prom_uav_id":  1
+    "prom_uav_id":  1,
+    "px4_host":  "192.168.1.88",
+    "px4_port":  14555
 }

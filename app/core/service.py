@@ -16,6 +16,7 @@ from app.core.mission import (MissionTarget, build_mission_items, distance_to_ta
 from app.core.state import FlightState, Telemetry
 from app.link.mavlink_client import MavlinkWorker
 from app.link.prom_client import PromClient
+from app.link.px4_link import GpsEnabler
 from app.service.hub import Hub
 from app.video.pipeline import VideoWorker
 from app.video.recorder import Recorder
@@ -40,6 +41,8 @@ class FlightService(QObject):
     missionChanged = pyqtSignal(dict)
     checklistChanged = pyqtSignal(bool)
     scriptsChanged = pyqtSignal(list)
+    gpsProgress = pyqtSignal(str, str)   # level, message
+    gpsFinished = pyqtSignal(dict)
 
     def __init__(self, cfg: Config, parent=None) -> None:
         super().__init__(parent)
@@ -82,6 +85,40 @@ class FlightService(QObject):
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._check_alerts)
         self._stopped = False
+        self._gps_job: Optional[GpsEnabler] = None
+        self.gps_last: Dict[str, Any] = {}
+
+    # ------------------------------------------------------------------
+    # GPS 启用（PX4 参数 + 重启飞控）
+    # ------------------------------------------------------------------
+    def set_gps_mode(self, target: str = "gps") -> Dict[str, Any]:
+        """target: gps（启用 GPS）/ vision（还原视觉雷达定位）。会重启飞控。"""
+        if target not in ("gps", "vision"):
+            return {"ok": False, "reason": f"未知模式: {target}"}
+        if self._gps_job is not None and self._gps_job.isRunning():
+            return {"ok": False, "reason": "GPS 配置任务正在进行中"}
+        self.flight_log.event("gps_mode_start", target=target)
+        job = GpsEnabler(self.cfg, target)
+        job.progress.connect(self._on_gps_progress)
+        job.finishedWith.connect(self._on_gps_finished)
+        self._gps_job = job
+        job.start()
+        return {"ok": True, "started": True, "target": target}
+
+    def _on_gps_progress(self, level: str, message: str) -> None:
+        self.gpsProgress.emit(level, message)
+        self._alert(level if level in ("info", "warn", "critical") else "info",
+                    f"GPS 配置：{message}", dedupe_s=0)
+
+    def _on_gps_finished(self, result: Dict[str, Any]) -> None:
+        self.gps_last = dict(result)
+        self.flight_log.event("gps_mode_done", **{k: result.get(k) for k in ("ok", "target", "error")})
+        self.gpsFinished.emit(dict(result))
+        if result.get("ok"):
+            gps = result.get("gps") or {}
+            self._alert("info", f"GPS 配置完成：{gps}", dedupe_s=0)
+        else:
+            self._alert("critical", f"GPS 配置失败：{result.get('error')}", dedupe_s=0)
 
     # ------------------------------------------------------------------
     # 链路：标准 MAVLink / 官方 Prometheus 协议
@@ -426,6 +463,8 @@ class FlightService(QObject):
         snap["recording"] = self.recorder.recording
         snap["checklist_ok"] = self.checklist_ok
         snap["link"] = self.link_summary()
+        snap["gps_job"] = {"running": bool(self._gps_job and self._gps_job.isRunning()),
+                           "last": self.gps_last}
         if self.link_mode == "prometheus":
             snap["prometheus"] = {
                 "control": self.prom_control,
