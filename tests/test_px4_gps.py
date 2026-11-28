@@ -27,17 +27,30 @@ def test_plan_gps_from_current_vision_config():
     }
     plan = build_gps_plan(current, "gps")
     changes = dict(plan.changes)
-    assert changes["GPS_1_CONFIG"] == GPS_1_CONFIG_ON
-    assert changes["EKF2_AID_MASK"] == EKF2_AID_MASK_GPS
-    assert changes["EKF2_HGT_MODE"] == EKF2_HGT_MODE_GPS
+    assert changes["GPS_1_CONFIG"] == 201          # "GPS 1" 串口
+    assert changes["EKF2_AID_MASK"] == 1           # 仅 GPS
+    assert changes["EKF2_HGT_MODE"] == 1           # 高度源 = GPS（不是 2！）
+
+
+def test_hgt_mode_constants_match_px4():
+    # PX4: 0 Baro / 1 GPS / 2 Range / 3 Vision
+    assert EKF2_HGT_MODE_GPS == 1
+    assert EKF2_HGT_MODE_VISION == 3
+
+
+def test_plan_gps_with_flow():
+    current = {"GPS_1_CONFIG": as_float(201), "GPS_1_GNSS": as_float(7),
+               "EKF2_AID_MASK": as_float(1), "EKF2_HGT_MODE": as_float(1)}
+    plan = build_gps_plan(current, "gps", with_flow=True)
+    assert dict(plan.changes)["EKF2_AID_MASK"] == 3   # GPS + 光流
 
 
 def test_plan_gps_noop_when_already_gps():
     current = {
-        "GPS_1_CONFIG": as_float(1),
+        "GPS_1_CONFIG": as_float(201),
         "GPS_1_GNSS": as_float(7),
         "EKF2_AID_MASK": as_float(1),
-        "EKF2_HGT_MODE": as_float(2),
+        "EKF2_HGT_MODE": as_float(1),
     }
     plan = build_gps_plan(current, "gps")
     assert plan.changes == []
@@ -45,9 +58,9 @@ def test_plan_gps_noop_when_already_gps():
 
 def test_plan_vision_restores_radar_config():
     current = {
-        "GPS_1_CONFIG": as_float(1),
+        "GPS_1_CONFIG": as_float(201),
         "EKF2_AID_MASK": as_float(1),
-        "EKF2_HGT_MODE": as_float(2),
+        "EKF2_HGT_MODE": as_float(1),
     }
     plan = build_gps_plan(current, "vision")
     changes = dict(plan.changes)
@@ -60,7 +73,7 @@ def test_plan_driver_only_enables_gps_driver():
                "EKF2_AID_MASK": as_float(24), "EKF2_HGT_MODE": as_float(3)}
     plan = build_gps_plan(current, "driver")
     changes = dict(plan.changes)
-    assert changes == {"GPS_1_CONFIG": 1, "GPS_1_GNSS": 7}
+    assert changes == {"GPS_1_CONFIG": 201, "GPS_1_GNSS": 7}
     assert "EKF2_AID_MASK" not in changes and "EKF2_HGT_MODE" not in changes
 
 def test_decode_int_param_handles_both_formats():

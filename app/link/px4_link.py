@@ -24,13 +24,28 @@ from app.config import Config
 
 log = logging.getLogger(__name__)
 
-# GPS 参数默认目标值
-GPS_1_CONFIG_ON = 1        # 1 = GPS 1
+# ---- GPS 参数（依据 PX4 v1.13 参数参考，2026-11-28 修正）----
+# GPS_1_CONFIG 不是"启用开关"，而是「Main GPS 接在哪个串口」：
+#   0 Disabled / 6 UART6 / 101 TELEM1 / 102 TELEM2 / 103 TELEM3 / 104 TELEM4
+#   201 GPS1 / 202 GPS2 / 203 GPS3 / 300 RC / 301 Wifi / 401 Payload Bus
+GPS_1_CONFIG_ON = 201      # 201 = "GPS 1" 端口（官方 wiki 里的"勾选 GPS1"）
+GPS_2_CONFIG_OFF = 0
 GPS_1_GNSS_ALL = 7         # GPS + SBAS + Galileo（可按需调整）
+
 EKF2_AID_MASK_GPS = 1      # bit0: GPS
-EKF2_AID_MASK_VISION = 24  # bit3 vision position + bit4 vision yaw（SU17 MID360 现状）
-EKF2_HGT_MODE_GPS = 2
+EKF2_AID_MASK_GPS_FLOW = 3  # bit0 GPS + bit1 光流（官方建议 GPS+光流更稳）
+EKF2_AID_MASK_VISION = 24  # bit3 vision position(8) + bit4 vision yaw(16)（SU17 MID360 现状）
+
+# 注意：EKF2_HGT_MODE 的 2 是 Range sensor，GPS 是 1（容易填错！）
+EKF2_HGT_MODE_GPS = 1
 EKF2_HGT_MODE_VISION = 3
+
+GPS_CONFIG_LABELS = {
+    0: "Disabled", 6: "UART 6", 101: "TELEM 1", 102: "TELEM 2", 103: "TELEM 3",
+    104: "TELEM/SERIAL 4", 201: "GPS 1", 202: "GPS 2", 203: "GPS 3",
+    300: "Radio Controller", 301: "Wifi Port", 401: "Pixhawk Payload Bus",
+}
+HGT_MODE_LABELS = {0: "Barometric", 1: "GPS", 2: "Range sensor", 3: "Vision"}
 
 GPS_PARAM_NAMES = [
     "GPS_1_CONFIG", "GPS_1_GNSS", "SER_GPS1_BAUD",
@@ -182,7 +197,31 @@ class GpsModePlan:
         return {"target": self.target, "changes": self.changes, "notes": self.notes}
 
 
-def build_gps_plan(current: Dict[str, float], target: str = "gps") -> GpsModePlan:
+def describe_params(current: Dict[str, float]) -> Dict[str, str]:
+    """把关键参数翻译成人类可读值（用于 CLI/日志）。"""
+    cur = {k: decode_int_param(v) for k, v in current.items() if v is not None}
+    out = {}
+    if "GPS_1_CONFIG" in cur:
+        out["GPS_1_CONFIG"] = GPS_CONFIG_LABELS.get(cur["GPS_1_CONFIG"], str(cur["GPS_1_CONFIG"]))
+    if "EKF2_HGT_MODE" in cur:
+        out["EKF2_HGT_MODE"] = HGT_MODE_LABELS.get(cur["EKF2_HGT_MODE"], str(cur["EKF2_HGT_MODE"]))
+    if "EKF2_AID_MASK" in cur:
+        bits = []
+        mask = cur["EKF2_AID_MASK"]
+        if mask & 1:
+            bits.append("GPS")
+        if mask & 2:
+            bits.append("OpticalFlow")
+        if mask & 8:
+            bits.append("VisionPosition")
+        if mask & 16:
+            bits.append("VisionYaw")
+        out["EKF2_AID_MASK"] = f"{mask} ({'+'.join(bits) or 'none'})"
+    return out
+
+
+def build_gps_plan(current: Dict[str, float], target: str = "gps",
+                   with_flow: bool = False) -> GpsModePlan:
     """生成参数变更计划。只列出需要改的项；当前值用 int 重解释后比较。"""
     plan = GpsModePlan(target=target)
     cur = {k: decode_int_param(v) for k, v in current.items() if v is not None}
@@ -199,11 +238,13 @@ def build_gps_plan(current: Dict[str, float], target: str = "gps") -> GpsModePla
             plan.changes.append(("GPS_1_CONFIG", GPS_1_CONFIG_ON))
         if cur.get("GPS_1_GNSS") not in (GPS_1_GNSS_ALL, 3, 0):
             plan.changes.append(("GPS_1_GNSS", GPS_1_GNSS_ALL))
-        if cur.get("EKF2_AID_MASK") != EKF2_AID_MASK_GPS:
-            plan.changes.append(("EKF2_AID_MASK", EKF2_AID_MASK_GPS))
+        aid = EKF2_AID_MASK_GPS_FLOW if with_flow else EKF2_AID_MASK_GPS
+        if cur.get("EKF2_AID_MASK") != aid:
+            plan.changes.append(("EKF2_AID_MASK", aid))
         if cur.get("EKF2_HGT_MODE") != EKF2_HGT_MODE_GPS:
             plan.changes.append(("EKF2_HGT_MODE", EKF2_HGT_MODE_GPS))
-        plan.notes.append("写入后需重启飞控；室外等星数 ≥10 再切定位源到 GPS")
+        plan.notes.append("写入后需重启飞控；室外等星数 ≥10 再切定位源到 GPS" + (
+            "（已勾选光流）" if with_flow else ""))
     elif target == "vision":
         if cur.get("EKF2_AID_MASK") != EKF2_AID_MASK_VISION:
             plan.changes.append(("EKF2_AID_MASK", EKF2_AID_MASK_VISION))
@@ -220,10 +261,12 @@ class GpsEnabler(QThread):
     progress = pyqtSignal(str, str)      # level, message
     finishedWith = pyqtSignal(dict)      # {ok, plan, results, gps, error}
 
-    def __init__(self, cfg: Config, target: str = "gps", parent=None) -> None:
+    def __init__(self, cfg: Config, target: str = "gps", with_flow: bool = False,
+                 parent=None) -> None:
         super().__init__(parent)
         self.cfg = cfg
         self.target = target
+        self.with_flow = with_flow
 
     def _emit(self, level: str, msg: str) -> None:
         log.info("[GPS] %s %s", level, msg)
@@ -239,7 +282,8 @@ class GpsEnabler(QThread):
                 current = client.read_params(GPS_PARAM_NAMES)
                 cur_int = {k: as_int(v) for k, v in current.items()}
                 self._emit("info", f"当前参数: {cur_int}")
-                plan = build_gps_plan(current, self.target)
+                self._emit("info", "参数含义: " + str(describe_params(current)))
+                plan = build_gps_plan(current, self.target, self.with_flow)
                 result["plan"] = plan.to_dict()
                 if not plan.changes:
                     self._emit("info", "参数已是目标状态，无需修改")

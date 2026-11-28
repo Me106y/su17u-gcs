@@ -15,7 +15,7 @@ import time
 sys.path.insert(0, ".")
 from app.config import load_config  # noqa: E402
 from app.link.px4_link import (GPS_PARAM_NAMES, Px4ParamClient,  # noqa: E402
-                               build_gps_plan, decode_int_param)
+                               build_gps_plan, decode_int_param, describe_params)
 
 
 def main() -> int:
@@ -27,6 +27,7 @@ def main() -> int:
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--mode", default="gps", choices=["driver", "gps", "vision"])
     ap.add_argument("--no-reboot", action="store_true")
+    ap.add_argument("--with-flow", action="store_true", help="GPS + 光流（EKF2_AID_MASK=3）")
     args = ap.parse_args()
 
     cfg = load_config()
@@ -44,8 +45,11 @@ def main() -> int:
         for k in GPS_PARAM_NAMES:
             v = current.get(k)
             print(f"  {k:16s} = {'<未收到>' if v is None else decode_int_param(v)}")
+        print("=== 含义 ===")
+        for k, v in describe_params(current).items():
+            print(f"  {k:16s} -> {v}")
 
-        plan = build_gps_plan(current, args.mode)
+        plan = build_gps_plan(current, args.mode, args.with_flow)
         print(f"\n=== 目标模式: {args.mode} ===")
         if plan.changes:
             for name, value in plan.changes:

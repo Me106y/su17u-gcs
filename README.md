@@ -130,41 +130,42 @@ py -m venv .venv --system-site-packages
 - 工具栏 **「视频源…」**：可查看、用 `ffprobe` 测试、修改后**热切换**（无需重启软件）
 - API：`GET /api/v1/video/source`、`POST /api/v1/video/source {"url": "rtsp://..."}`
 
-## GPS 启用记录（2026-11-28）
+## GPS 启用记录（2026-11-28，已按 PX4 官方参数表修正）
 
-已通过 MAVLink（`192.168.1.88:14555`）写入并重启生效：
+> ⚠️ **重要修正**：最初把 `GPS_1_CONFIG` 当成"启用开关"填了 1、把 `EKF2_HGT_MODE` 填了 2，都是错的：
+> - `GPS_1_CONFIG` 是「Main GPS 接在哪个串口」：0 Disabled / 101 TELEM1 / **201 GPS1** / 202 GPS2 …
+> - `EKF2_HGT_MODE`：0 Baro / **1 GPS** / 2 Range sensor / 3 Vision（2 是测距仪，不是 GPS！）
+> - `EKF2_AID_MASK` 位：0=GPS(1) 1=flow(2) 3=vision position(8) 4=vision yaw(16)
 
-| 参数 | 原值 | 现值 | 说明 |
-| --- | --- | --- | --- |
-| `GPS_1_CONFIG` | 0 | **1** | 启用 GPS1 驱动 |
-| `GPS_1_GNSS` | 0 | **7** | GPS+SBAS+Galileo |
-| `GPS_2_CONFIG` | 0 | **1** | 同时启用 GPS2 驱动 |
-| `GPS_2_GNSS` | 0 | **7** | — |
-| `EKF2_AID_MASK` | 24 | 24 | **保持视觉定位**（未切 GPS，避免无星时定位失效） |
-| `EKF2_HGT_MODE` | 3 | 3 | 同上 |
+**正确目标值（写入后重启飞控）：**
 
-**当前仍显示 0 星 / 经纬度为推算值**，原因按可能性排序：
-1. 在**室内**，GPS 天线收不到星（最常见）；
-2. 飞控状态里出现 `Failure: Kill switch engaged` —— **遥控器 kill switch 处于打开状态**，需先解除；
-3. GPS 天线/接线问题（需现场检查）。
+| 参数 | 正确值 | 含义 |
+| --- | --- | --- |
+| `GPS_1_CONFIG` | **201** | Main GPS 接在「GPS 1」端口 |
+| `GPS_1_GNSS` | **7** | GPS+SBAS+Galileo |
+| `EKF2_AID_MASK` | **1**（或 3 = GPS+光流） | 使用 GPS 定位 |
+| `EKF2_HGT_MODE` | **1** | 高度源 = GPS |
+| `EKF2_GPS_CHECK` | 511 | 保持默认 |
 
-### 已切到 GPS（2026-11-28 19:10）
+机载 ROS 定位源：`/uav_control_main_1/control/location_source = 4`（GPS）。
 
-- 飞控：`EKF2_AID_MASK=1`（GPS）、`EKF2_HGT_MODE=2`（GPS）、`GPS_1_CONFIG=1`、`GPS_2_CONFIG=1`
-- 机载 ROS 参数：`/uav_control_main_1/control/location_source = 4`（GPS），界面「定位源」已显示 GPS
-- 结果：**室内 0 星 / fix=0**，经纬度不可用（界面已标注「GPS未定位」并告警）
+**一键应用**（飞机上电、落地未解锁时）：
 
-⚠️ 现在是 GPS 定位模式且**没有卫星**，**室内不要起飞**（无有效位置）。
-到室外空旷处等星数 ≥10、fix=3D 后即可正常使用 GPS 位置。
+```powershell
+.venv\Scripts\python.exe tools\enable_gps.py --read            # 先看当前值（会翻译成人话）
+.venv\Scripts\python.exe tools\enable_gps.py --apply --mode gps  # 写入 + 重启飞控 + 读 GPS
+# 想把光流也勾上（官方建议 GPS+光流更稳）：加 --with-flow
+```
 
 **回退到视觉/雷达（室内用）**：
 
 ```powershell
-# 1) 飞控切回视觉模式（会重启飞控）
 .venv\Scripts\python.exe tools\enable_gps.py --apply --mode vision
-# 2) 机载定位源切回 MID360（界面「定位源」选 MID360 → 切换定位源，或调 API）
+# 再把界面「定位源」切回 MID360
 ```
 
+**当前状态**：飞机已关机；等上电后执行上面的 `--apply` 即可完成真正的 GPS 配置。
+室内 0 星属正常（物理遮挡），到室外等星 ≥10、fix=3D 后经纬度才可用。
 ## 地图（WGS84）
 
 - 默认 **OpenStreetMap**；`config.json` 里 `map_provider` 可切 `osm` / `esri` / `tianditu`（天地图需填 `map_key`）。

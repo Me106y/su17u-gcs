@@ -91,14 +91,14 @@ class FlightService(QObject):
     # ------------------------------------------------------------------
     # GPS 启用（PX4 参数 + 重启飞控）
     # ------------------------------------------------------------------
-    def set_gps_mode(self, target: str = "gps") -> Dict[str, Any]:
+    def set_gps_mode(self, target: str = "gps", with_flow: bool = False) -> Dict[str, Any]:
         """target: gps（启用 GPS）/ vision（还原视觉雷达定位）。会重启飞控。"""
         if target not in ("gps", "vision"):
             return {"ok": False, "reason": f"未知模式: {target}"}
         if self._gps_job is not None and self._gps_job.isRunning():
             return {"ok": False, "reason": "GPS 配置任务正在进行中"}
         self.flight_log.event("gps_mode_start", target=target)
-        job = GpsEnabler(self.cfg, target)
+        job = GpsEnabler(self.cfg, target, with_flow)
         job.progress.connect(self._on_gps_progress)
         job.finishedWith.connect(self._on_gps_finished)
         self._gps_job = job
