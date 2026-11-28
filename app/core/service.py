@@ -13,15 +13,20 @@ from app.core.flight_log import FlightLog
 from app.core.mission import MissionTarget, build_mission_items, distance_to_target, validate_target
 from app.core.state import FlightState, Telemetry
 from app.link.mavlink_client import MavlinkWorker
+from app.link.prom_client import PromClient
 from app.service.hub import Hub
 from app.video.pipeline import VideoWorker
 from app.video.recorder import Recorder
 
 log = logging.getLogger(__name__)
 
+LINK_MODES = {"mavlink": "MAVLink（标准）", "prometheus": "Prometheus（官方协议）"}
+
+_TEXT_LEVELS = {0: "info", 1: "warn", 2: "critical", 3: "critical"}
+
 _TELEM_FIELDS = {"ts", "connected", "lat", "lon", "alt_rel", "alt_msl", "groundspeed",
                  "roll", "pitch", "yaw", "battery_voltage", "battery_pct", "satellites",
-                 "fix_type", "mode", "armed", "source"}
+                 "fix_type", "mode", "armed", "source", "location_source"}
 
 
 class FlightService(QObject):
@@ -32,6 +37,7 @@ class FlightService(QObject):
     videoStatusChanged = pyqtSignal(dict)
     missionChanged = pyqtSignal(dict)
     checklistChanged = pyqtSignal(bool)
+    scriptsChanged = pyqtSignal(list)
 
     def __init__(self, cfg: Config, parent=None) -> None:
         super().__init__(parent)
@@ -48,8 +54,17 @@ class FlightService(QObject):
         self.hub = Hub()
 
         self.video = VideoWorker(cfg)
-        self.mav = MavlinkWorker(cfg)
         self.recorder = Recorder(cfg, session_dir)
+
+        self.link_mode: str = cfg.link_mode if cfg.link_mode in LINK_MODES else "mavlink"
+        self.link: Any = None
+        self.prom: Optional[PromClient] = None
+        self.prom_control: Dict[str, Any] = {}
+        self.prom_text: list = []
+        self.prom_heartbeat: Dict[str, Any] = {}
+        self.prom_scripts: list = []
+        self.prom_params: Dict[str, Any] = {}
+        self._create_link()
 
         self._last_image = None
         self._last_publish = 0.0
@@ -59,9 +74,6 @@ class FlightService(QObject):
 
         self.video.frameReady.connect(self._on_frame)
         self.video.statusChanged.connect(self._on_video_status)
-        self.mav.telemetry.connect(self._on_telemetry)
-        self.mav.linkChanged.connect(self._on_link)
-        self.mav.missionEvent.connect(self._on_mission_event)
 
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
@@ -69,12 +81,60 @@ class FlightService(QObject):
         self._stopped = False
 
     # ------------------------------------------------------------------
+    # 链路：标准 MAVLink / 官方 Prometheus 协议
+    # ------------------------------------------------------------------
+    def _create_link(self) -> None:
+        if self.link_mode == "prometheus":
+            worker = PromClient(self.cfg)
+            worker.textInfo.connect(self._on_text_info)
+            worker.controlState.connect(self._on_control_state)
+            worker.scriptsUpdated.connect(self._on_scripts)
+            worker.heartbeatInfo.connect(self._on_heartbeat)
+            worker.paramsUpdated.connect(self._on_params)
+            self.prom = worker
+        else:
+            worker = MavlinkWorker(self.cfg)
+            self.prom = None
+        worker.telemetry.connect(self._on_telemetry)
+        worker.linkChanged.connect(self._on_link)
+        worker.missionEvent.connect(self._on_mission_event)
+        self.link = worker
+
+    def switch_link_mode(self, mode: str) -> Dict[str, Any]:
+        """运行时切换链路（会断开当前链路并重建）。安全：切换期间不发送任何指令。"""
+        if mode not in LINK_MODES:
+            return {"ok": False, "reasons": [f"未知链路模式: {mode}"]}
+        if mode == self.link_mode:
+            return {"ok": True, "mode": mode}
+        self.flight_log.event("switch_link_mode", frm=self.link_mode, to=mode)
+        try:
+            if self.link is not None:
+                self.link.stop()
+                self.link.wait(3000)
+        except Exception:  # noqa: BLE001
+            log.exception("停止旧链路失败")
+        self.link_mode = mode
+        self.cfg.link_mode = mode
+        # 重置实时状态，避免上一个链路的旧数据残留
+        self.state.telemetry = Telemetry()
+        self.prom_control, self.prom_scripts, self.prom_heartbeat = {}, [], {}
+        self._create_link()
+        if not self._stopped:
+            self.link.start()
+        self._alert("info", f"已切换链路: {LINK_MODES[mode]}", dedupe_s=0)
+        return {"ok": True, "mode": mode}
+
+    def link_summary(self) -> Dict[str, Any]:
+        return {"mode": self.link_mode, "name": LINK_MODES.get(self.link_mode, self.link_mode)}
+
+    # ------------------------------------------------------------------
     def start(self) -> None:
         log.info("会话目录: %s", self.session_dir)
         self.flight_log.event("session_start",
                               api=f"{self.cfg.api_host}:{self.cfg.api_port}")
         self.video.start()
-        self.mav.start()
+        if self.link is not None:
+            self.link.start()
         self._timer.start()
 
     def stop(self) -> None:
@@ -84,8 +144,9 @@ class FlightService(QObject):
         self._timer.stop()
         self.video.stop()
         self.video.wait(4000)
-        self.mav.stop()
-        self.mav.wait(3000)
+        if self.link is not None:
+            self.link.stop()
+            self.link.wait(3000)
         rec = self.recorder.stop()
         self.flight_log.event("session_stop", recorded=str(rec) if rec else None)
         self.flight_log.close({"alerts": self.state.alerts})
@@ -206,35 +267,81 @@ class FlightService(QObject):
         self.mission["task_id"] += 1
         self._set_mission(status="uploading", target=target.to_dict(), distance=None, message="")
         self.flight_log.event("mission_upload", task_id=self.mission["task_id"], target=target.to_dict())
-        self.mav.request_mission_upload(items)
+        self.link.request_mission_upload(items)
         return {"ok": True, "task_id": self.mission["task_id"], "items": len(items)}
 
     def cancel_mission(self) -> Dict[str, Any]:
-        self.mav.request_mission_clear()
-        self._set_mission(status="idle", target=None, distance=None, message="已清除航点")
+        self.link.request_mission_clear()
+        msg = "已发送『当前点悬停』指令" if self.link_mode == "prometheus" else "已清除航点"
+        self._set_mission(status="idle", target=None, distance=None, message=msg)
         return {"ok": True}
 
     def _on_mission_event(self, ev: Dict[str, Any]) -> None:
         etype = ev.get("type")
         if etype == "uploading":
-            self._set_mission(status="uploading", message=f"上传中 0/{ev.get('count', 1)}")
+            self._set_mission(status="uploading", message=f"发送中 0/{ev.get('count', 1)}")
         elif etype == "progress":
-            self._set_mission(status="uploading", message=f"上传中 {ev.get('seq', 0) + 1}/{ev.get('total', 1)}")
+            self._set_mission(status="uploading", message=f"发送中 {ev.get('seq', 0) + 1}/{ev.get('total', 1)}")
         elif etype == "ack":
             if ev.get("ok"):
-                self._set_mission(status="uploaded", message="航点已上传，等待飞手切任务模式")
-                self._alert("info", "航点已上传：请由飞手切换任务模式", dedupe_s=0)
+                if self.link_mode == "prometheus":
+                    self._set_mission(status="uploaded", message="目标点指令已发送（LAT_LON_ALT）")
+                    self._alert("info", "目标点指令已发送；需飞机处于 COMMAND_CONTROL 才会执行", dedupe_s=0)
+                else:
+                    self._set_mission(status="uploaded", message="航点已上传，等待飞手切任务模式")
+                    self._alert("info", "航点已上传：请由飞手切换任务模式", dedupe_s=0)
             else:
-                self._set_mission(status="failed", message=f"上传失败（ACK={ev.get('result')}）")
-                self._alert("critical", f"航点上传失败 ACK={ev.get('result')}")
+                self._set_mission(status="failed", message=f"发送失败（result={ev.get('result')}）")
+                self._alert("critical", f"任务指令发送失败 result={ev.get('result')}")
         elif etype == "error":
-            self._set_mission(status="failed", message=ev.get("message", "上传失败"))
+            self._set_mission(status="failed", message=ev.get("message", "发送失败"))
             self._alert("critical", f"任务失败：{ev.get('message')}")
         elif etype == "cleared":
-            self._set_mission(status="idle", target=None, distance=None, message="航点已清除")
+            msg = "已发送当前点悬停" if self.link_mode == "prometheus" else "航点已清除"
+            self._set_mission(status="idle", target=None, distance=None, message=msg)
         elif etype == "arrived":
             self._set_mission(status="arrived", message="已抵达目标点（悬停）")
             self._alert("info", "已抵达目标点", dedupe_s=10.0)
+
+    # ------------------------------------------------------------------
+    # 槽：Prometheus 官方协议扩展（P3）
+    # ------------------------------------------------------------------
+    def _on_text_info(self, info: Dict[str, Any]) -> None:
+        level = _TEXT_LEVELS.get(int(info.get("level") or 0), "info")
+        message = str(info.get("message") or "")
+        if not message:
+            return
+        self.prom_text = (self.prom_text + [{"ts": time.time(), "level": level, "message": message}])[-20:]
+        self.flight_log.event("prom_text", level=level, message=message)
+        self._alert(level, f"机载反馈：{message}", dedupe_s=5.0)
+
+    def _on_control_state(self, cs: Dict[str, Any]) -> None:
+        self.prom_control = dict(cs)
+        self.flight_log.event("prom_control_state", **cs)
+        if cs.get("failsafe"):
+            self._alert("critical", "机载控制状态 failsafe=True")
+
+    def _on_scripts(self, scripts: list) -> None:
+        self.prom_scripts = list(scripts)
+        self.flight_log.event("prom_scripts", count=len(scripts))
+        log.info("收到机载功能脚本 %d 个", len(scripts))
+        self.scriptsChanged.emit(list(scripts))
+
+    def _on_heartbeat(self, hb: Dict[str, Any]) -> None:
+        self.prom_heartbeat = dict(hb)
+
+    def _on_params(self, params: Dict[str, Any]) -> None:
+        self.prom_params = dict(params)
+
+    def send_script(self, cmd: str) -> Dict[str, Any]:
+        """执行机载「功能脚本」（等同官方 GCS 点击功能脚本按钮）。C3：只触发既有脚本。"""
+        if self.link_mode != "prometheus":
+            return {"ok": False, "reason": "仅 Prometheus 协议模式支持功能脚本"}
+        if not cmd:
+            return {"ok": False, "reason": "脚本命令为空"}
+        self.flight_log.event("prom_script", cmd=cmd)
+        self.link.send_script(cmd)
+        return {"ok": True, "cmd": cmd}
 
     # ------------------------------------------------------------------
     def snapshot(self) -> Dict[str, Any]:
@@ -242,6 +349,14 @@ class FlightService(QObject):
         snap["api"] = f"http://{self.cfg.api_host}:{self.cfg.api_port}"
         snap["recording"] = self.recorder.recording
         snap["checklist_ok"] = self.checklist_ok
+        snap["link"] = self.link_summary()
+        if self.link_mode == "prometheus":
+            snap["prometheus"] = {
+                "control": self.prom_control,
+                "heartbeat": self.prom_heartbeat,
+                "scripts": self.prom_scripts,
+                "text": self.prom_text[-5:],
+            }
         mission = dict(self.mission)
         tgt = mission.get("target")
         if tgt:

@@ -20,6 +20,7 @@ _FIELDS = [
     ("link", "链路"), ("mode", "模式"), ("armed", "解锁"),
     ("pos", "位置"), ("alt", "高度"), ("speed", "地速"),
     ("att", "姿态"), ("battery", "电量"), ("gps", "GPS"),
+    ("loc", "定位源"), ("ctl", "控制状态"),
     ("home", "距起飞点"), ("video", "视频"),
 ]
 
@@ -67,6 +68,11 @@ class StatusPanel(QWidget):
         s["battery"].setText(f"{t.get('battery_pct', -1)}%  {float(t.get('battery_voltage') or 0):.1f} V")
         fix = {0: "NO", 1: "NO", 2: "2D", 3: "3D", 4: "DGPS", 5: "RTK-F", 6: "RTK"}.get(int(t.get("fix_type") or 0), "--")
         s["gps"].setText(f"{t.get('satellites', 0)} 星 / {fix}")
+        s["loc"].setText(str(t.get("location_source") or "--"))
+        prom = (snap.get("prometheus") or {}).get("control") or {}
+        s["ctl"].setText(str(prom.get("control_state_name") or "--"))
+        if prom.get("failsafe"):
+            s["ctl"].setStyleSheet("color:#c0392b;")
         dist = snap.get("distance_from_home_m")
         s["home"].setText(f"{dist:.0f} m" if dist is not None else "--")
         state = v.get("state", "idle")

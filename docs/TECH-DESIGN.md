@@ -257,3 +257,34 @@ pip install PyQt5==5.15.11 pymavlink fastapi "uvicorn[standard]" pyserial numpy 
 
 **踩坑（重要）**：不能在 `paintEvent` 里直接发 `QNetworkAccessManager` 请求——实测会在 Qt 网络回调中重入导致 **access violation（0xC0000005 崩溃）**。正确做法：paint 只查缓存并把缺失瓦片放入 `_missing`，由 `QTimer.singleShot` 延后到 `_pump()` 统一发请求；`finished` 回调里也不直接 `update()`，改为 `QTimer.singleShot(0, self.update)`。
 
+
+## 14. P3 Prometheus 官方协议（已实现，2026-11-28）
+
+### 14.1 实现
+
+| 能力 | 实现 |
+| --- | --- |
+| 帧编解码 | `app/link/prom_protocol.py`：`'am' + u32 len + u8 msg_id + i8 sender + JSON + u16 CRC16/ARC`，单测覆盖已知 CRC 值、帧布局、坏帧拒绝 |
+| 客户端 | `app/link/prom_client.py`：QThread 内 3 个 socket —— 55555 发送（**一连接一帧，发完即关**）、55556 心跳监听（**必须**）、8889 UDP 遥测 |
+| 握手 | 启动/未连上时每 3s 发 `MODESELECTION(202){mode:1,selectId:[uav_id]}`；失败不产生"任务失败"告警 |
+| 遥测 | `UAVSTATE(1)` → 内部遥测（经纬度/位置 z/速度/姿态/电量/卫星/解锁/模式/定位源） |
+| 控制状态 | `UAVCONTROLSTATE(9)` → 界面「控制状态」行（线上真实枚举 `COMMAND_CONTROL=2`） |
+| 机载消息 | `TEXTINFO(3)` → 告警与日志；`HEARTBEAT(6)` → CPU/温度/节点；`PARAMSETTINGS(110)` → 功能脚本按钮表 |
+| 设点飞行 | `UAVCOMMAND(108){Agent_CMD=4, Move_mode=8(LAT_LON_ALT)}`；**不发送 ARM/LAND/模式切换**（C1） |
+| 清除/悬停 | `UAVCOMMAND(108){Agent_CMD=2 当前点悬停}` |
+| 功能脚本 | `MODESELECTION(202){mode:8, cmd}` → 机载 `system(cmd)`（等价官方地面站按钮，C3） |
+| 双链路 | `FlightService.switch_link_mode()`；UI 工具栏下拉，切换前二次确认；切换时清空旧遥测避免残留 |
+
+### 14.2 安全注意事项（务必遵守）
+
+1. **55556 心跳**：地面不监听 → 机载约 5 秒判定失联并自动降落。客户端启动即监听，停止时随线程关闭。
+2. **端口互斥**：官方 GCS-Pro 也监听 55556，实测两者同时运行会 `WinError 10013` 绑定失败 → 先关官方 GCS 再切官方模式（C2）。
+3. **切换链路会断开当前链路**：飞行中禁止切换（UI 有确认，但需要飞手判断）。
+4. **LAT_LON_ALT 高度基准**官方未文档化 → 真机联调必须先小高度（≤2m）验证。
+5. 不发送 `Agent_CMD=1/3`（Init_Pos_Hover/Land）、不发送 `UAVSETUP(109)`（ARMING/模式切换）。
+
+### 14.3 验证（无飞机时能做的部分）
+
+- 51 个单测全部通过，其中 13 个覆盖协议编解码与解析、5 个覆盖客户端（含本地回环收发、坏帧忽略）
+- 官方模式启动冒烟：能绑定 55556 + 8889，向 `192.168.1.88:55555` 握手失败时如实告警、不崩溃（截图 `docs/images/prometheus-mode-idle.png`）
+- **真机 AC-10~AC-14 未验证**：需机载上线后按 `docs/PROTOCOL.md` 的抓包方案对拍

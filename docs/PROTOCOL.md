@@ -77,7 +77,16 @@ grep -rn goalPub Modules/communication/src/
 Windows 端 Wireshark 过滤：`tcp.port==55555 || tcp.port==55556 || tcp.port==9090 || udp.port==8889`，
 Follow TCP Stream 可直接看到明文 JSON 载荷；配合官方地面站连接一次即可采到握手/遥测/心跳样本。
 
-## 7. 参考实现
+## 7. 本仓库实现（P3 代码）
+
+| 文件 | 内容 |
+| --- | --- |
+| `app/link/prom_protocol.py` | 帧编解码、CRC16/ARC、载荷构造、UAVSTATE/控制状态/TEXTINFO/心跳/参数脚本解析 |
+| `app/link/prom_client.py` | QThread 客户端：55555 一连接一帧发送、55556 心跳监听、8889 遥测接收、脚本触发、链路状态 |
+| `app/core/service.py` | 链路模式切换（`switch_link_mode`）、官方状态注入、功能脚本入口 |
+| `tests/test_prom_protocol.py` / `tests/test_prom_client.py` | 编解码/解析单测 + 本地回环测试（仅测试用） |
+
+## 8. 参考实现
 
 - 完整研究材料与可运行 Python 参考实现（帧编解码 + CRC + asyncio 客户端）在本会话工作区
   `research/prom-protocol/`（`PROTOCOL.md` 750 行、`tools/prom_protocol.py`、`tools/prom_client.py`）。

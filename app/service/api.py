@@ -33,6 +33,15 @@ class ChecklistRequest(BaseModel):
     items: Dict[str, bool] = {}
 
 
+class LinkSwitchRequest(BaseModel):
+    mode: str  # mavlink | prometheus
+
+
+class ScriptRequest(BaseModel):
+    cmd: str
+    confirm: bool = False
+
+
 def create_app(service: FlightService, cfg: Config) -> FastAPI:
     app = FastAPI(title="SU17U-GCS", version="0.1.0")
 
@@ -112,6 +121,40 @@ def create_app(service: FlightService, cfg: Config) -> FastAPI:
     @app.get("/api/v1/mission")
     def mission_state() -> Dict[str, Any]:
         return service.snapshot()["mission"]
+
+    # ---- P3：链路模式与官方协议 ----
+    @app.get("/api/v1/link")
+    def link_state() -> Dict[str, Any]:
+        snap = service.snapshot()
+        out = {"ok": True, **snap["link"], "connected": snap["telemetry"]["connected"]}
+        if service.link_mode == "prometheus":
+            out["prometheus"] = snap.get("prometheus", {})
+        return out
+
+    @app.post("/api/v1/link")
+    def link_switch(req: LinkSwitchRequest) -> Dict[str, Any]:
+        mode = req.mode.strip().lower()
+        res = service.switch_link_mode(mode)
+        if not res.get("ok"):
+            raise HTTPException(400, detail={"code": "BAD_REQUEST", "message": "；".join(res.get("reasons", []))})
+        return {"ok": True, "mode": mode}
+
+    @app.get("/api/v1/prometheus/scripts")
+    def prom_scripts() -> Dict[str, Any]:
+        if service.link_mode != "prometheus":
+            raise HTTPException(409, detail={"code": "WRONG_LINK_MODE",
+                                             "message": "仅 Prometheus 协议模式可用"})
+        return {"ok": True, "scripts": service.prom_scripts}
+
+    @app.post("/api/v1/prometheus/script")
+    def prom_run_script(req: ScriptRequest) -> Dict[str, Any]:
+        if not req.confirm:
+            raise HTTPException(400, detail={"code": "CONFIRM_REQUIRED",
+                                             "message": "执行机载脚本需要 confirm=true"})
+        res = service.send_script(req.cmd)
+        if not res.get("ok"):
+            raise HTTPException(400, detail={"code": "BAD_REQUEST", "message": res.get("reason", "")})
+        return res
 
     @app.websocket("/api/v1/stream")
     async def stream(ws: WebSocket) -> None:

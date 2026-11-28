@@ -28,6 +28,7 @@ class Telemetry:
     mode: str = "UNKNOWN"
     armed: bool = False
     source: str = "mavlink"
+    location_source: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

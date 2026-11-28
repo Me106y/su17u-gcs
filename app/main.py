@@ -138,6 +138,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-api", action="store_true", help="不启动 FastAPI 服务")
     p.add_argument("--port", type=int, default=None, help="覆盖 API 端口")
     p.add_argument("--rtsp", type=str, default=None, help="覆盖 RTSP 地址")
+    p.add_argument("--link-mode", type=str, default=None, choices=["mavlink", "prometheus"],
+                   help="覆盖链路模式：mavlink（标准）或 prometheus（官方协议）")
     p.add_argument("--selftest", type=float, default=None, metavar="SECONDS",
                    help="只读自检 N 秒，输出 JSON 结果并退出（不下发任何指令）")
     p.add_argument("--headless", action="store_true", help="强制 offscreen（无窗口）")
@@ -155,10 +157,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     cfg = load_config(args.config, {
         "api_port": args.port,
         "rtsp_url": args.rtsp,
+        "link_mode": args.link_mode,
     })
     logs_dir = PROJECT_ROOT / "logs"
     setup_logging(logs_dir)
-    log.info("启动 SU17U-GCS  api=%s:%s rtsp=%s", cfg.api_host, cfg.api_port, cfg.rtsp_url)
+    log.info("启动 SU17U-GCS  api=%s:%s link=%s rtsp=%s", cfg.api_host, cfg.api_port, cfg.link_mode, cfg.rtsp_url)
 
     from PyQt5.QtWidgets import QApplication
 

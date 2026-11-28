@@ -17,6 +17,14 @@ class Config:
     heartbeat_hz: float = 1.0
     telemetry_log_hz: float = 10.0
 
+    # ---- 链路模式（P3）----
+    link_mode: str = "mavlink"       # mavlink | prometheus
+    prom_host: str = "192.168.1.88"
+    prom_port: int = 55555           # 地→机 TCP（一连接一帧）
+    prom_hb_port: int = 55556        # 机→地 TCP 心跳（必须监听）
+    prom_udp_port: int = 8889        # 机→地 UDP 遥测
+    prom_uav_id: int = 1
+
     # ---- 视频 ----
     rtsp_url: str = "rtsp://192.168.1.99:1234/test.sdp"
     display_width: int = 1280

@@ -8,7 +8,11 @@ from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QFont
 from PyQt5.QtWidgets import (
     QAction,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QLabel,
+    QListWidget,
     QMainWindow,
     QMessageBox,
     QSplitter,
@@ -18,7 +22,7 @@ from PyQt5.QtWidgets import (
 )
 
 from app.config import Config
-from app.core.service import FlightService
+from app.core.service import LINK_MODES, FlightService
 from app.ui.mission_ui import MissionPanel
 from app.ui.panels import StatusPanel
 from app.ui.tile_map import MapView
@@ -43,6 +47,7 @@ class MainWindow(QMainWindow):
         service.alertRaised.connect(self.status_panel.add_alert)
         service.videoStatusChanged.connect(self._on_video_status)
         service.linkChanged.connect(self._on_link)
+        service.scriptsChanged.connect(lambda _s: self._update_script_action())
 
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
@@ -104,6 +109,90 @@ class MainWindow(QMainWindow):
         self.act_mission.triggered.connect(lambda: self.mission_panel.lat.setFocus())
         tb.addAction(self.act_mission)
 
+        tb.addSeparator()
+        tb.addWidget(QLabel(" 链路: "))
+        self.combo_link = QComboBox()
+        for mode, name in LINK_MODES.items():
+            self.combo_link.addItem(name, mode)
+        idx = self.combo_link.findData(self.service.link_mode)
+        if idx >= 0:
+            self.combo_link.setCurrentIndex(idx)
+        self.combo_link.currentIndexChanged.connect(self._on_link_mode_changed)
+        tb.addWidget(self.combo_link)
+
+        self.act_scripts = QAction("功能脚本", self)
+        self.act_scripts.triggered.connect(self._on_scripts)
+        tb.addAction(self.act_scripts)
+        self._update_script_action()
+
+    # ------------------------------------------------------------------
+    # 链路模式 / 功能脚本（P3）
+    # ------------------------------------------------------------------
+    def _update_script_action(self) -> None:
+        enabled = self.service.link_mode == "prometheus"
+        self.act_scripts.setEnabled(enabled)
+        self.act_scripts.setText(f"功能脚本({len(self.service.prom_scripts)})" if enabled else "功能脚本（官方模式）")
+
+    def _on_link_mode_changed(self, _index: int) -> None:
+        mode = self.combo_link.currentData()
+        if mode == self.service.link_mode:
+            return
+        text = ("切换到 Prometheus 官方协议：\n"
+                "· 需要监听 TCP 55556（机载心跳），否则机载约 5 秒后会自动降落；\n"
+                "· 与官方地面站互斥，不能同时连接；\n"
+                "· 会断开当前 MAVLink 链路。\n\n确认切换？")
+        if QMessageBox.question(self, "切换链路", text) != QMessageBox.Yes:
+            idx = self.combo_link.findData(self.service.link_mode)
+            self.combo_link.blockSignals(True)
+            self.combo_link.setCurrentIndex(idx)
+            self.combo_link.blockSignals(False)
+            return
+        res = self.service.switch_link_mode(mode)
+        if not res.get("ok"):
+            QMessageBox.critical(self, "切换失败", "；".join(res.get("reasons", [])))
+            idx = self.combo_link.findData(self.service.link_mode)
+            self.combo_link.setCurrentIndex(idx)
+        self._update_script_action()
+
+    def _on_scripts(self) -> None:
+        scripts = self.service.prom_scripts
+        if not scripts:
+            QMessageBox.information(self, "功能脚本",
+                                    "尚未从机载收到功能脚本列表。\n"
+                                    "需在 Prometheus 协议模式下连接机载后自动获取。")
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("机载功能脚本（等同官方地面站按钮）")
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(QLabel("双击执行；脚本在机载上以 system() 执行，请确认命令无误。"))
+        lst = QListWidget()
+        for s in scripts:
+            lst.addItem(f"{s.get('name')}   →   {s.get('cmd')}")
+        lst.setMinimumSize(620, 260)
+        lay.addWidget(lst)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        lay.addWidget(bb)
+
+        def run_selected() -> None:
+            row = lst.currentRow()
+            if row < 0:
+                return
+            s = scripts[row]
+            cmd = s.get("cmd") or ""
+            if QMessageBox.question(dlg, "执行脚本", f"确认在机载执行：\n\n{cmd}") != QMessageBox.Yes:
+                return
+            res = self.service.send_script(cmd)
+            if res.get("ok"):
+                QMessageBox.information(dlg, "已提交", "脚本已提交，结果查看机载消息反馈。")
+            else:
+                QMessageBox.warning(dlg, "失败", res.get("reason", ""))
+
+        lst.itemDoubleClicked.connect(lambda _item: run_selected())
+        if dlg.exec_() == QDialog.Accepted:
+            run_selected()
+
     # ------------------------------------------------------------------
     def _on_snapshot(self) -> None:
         path = self.service.save_snapshot()
@@ -150,8 +239,9 @@ class MainWindow(QMainWindow):
     def _refresh_statusbar(self) -> None:
         snap = self.service.snapshot()
         v = snap["video"]
+        link = (snap.get("link") or {}).get("name", self.service.link_mode)
         self.status_label.setText(
-            f"API {snap['api']}   视频 {v['state']} {v['fps']:.0f}fps 帧 {v['frames']}   "
+            f"API {snap['api']}   链路 {link}   视频 {v['state']} {v['fps']:.0f}fps 帧 {v['frames']}   "
             f"会话 {snap['session_dir']}"
         )
 
