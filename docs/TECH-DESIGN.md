@@ -1,0 +1,175 @@
+# 技术设计（P1/P2）
+
+> 对齐 `docs/PRD.md`。本文只描述**怎么做**，需求以 PRD 为准。
+
+## 1. 总体架构
+
+单进程应用，内部按线程/子进程隔离三条链路，**任何网络 IO 都不在 Qt 主线程**。
+
+```
+                    ┌──────────────────────────── SU17U-GCS (Windows) ───────────────────────────┐
+                    │                                                                          │
+  RTSP 192.168.1.99 │  ┌──────────────┐   QImage    ┌────────────────┐   信号/槽   ┌─────────┐  │
+  ────────────────► │  │ VideoWorker  │────────────►│                │◄────────────│         │  │
+                    │  │ (QThread +   │             │   MainWindow   │             │  Qt UI  │  │
+                    │  │  ffmpeg 子进程)│             │  (PyQt5)       │             │  Widgets│  │
+                    │  └──────┬───────┘             │                │             └─────────┘  │
+                    │         │ remux mp4           └───────┬────────┘                          │
+                    │         ▼                             │ 只读快照/信号                       │
+                    │  flights/*/video.mp4                  ▼                                   │
+                    │                              ┌──────────────────┐                          │
+  MAVLink UDP 1120  │  ┌──────────────┐            │  FlightService   │  ◄── REST/WS  ── 其他项目 │
+  ◄───────────────► │  │ MavlinkWorker│───────────►│  (状态机 + 校验)  │       127.0.0.1:8000    │
+                    │  │ (QThread)    │  遥测 dict  │  单例状态源       │                         │
+                    │  └──────────────┘            └──────────────────┘                          │
+                    └──────────────────────────────────────────────────────────────────────────┘
+```
+
+**单一事实源**：`FlightService` 持有最新遥测、连接状态、任务状态；Qt UI 通过信号订阅，FastAPI 通过快照读取。二者都不直接碰 socket。
+
+## 2. 模块划分与目录
+
+```
+su17u-gcs/
+├── docs/                     # PRD、研究备忘、设计
+├── app/
+│   ├── main.py               # 入口：起 UI + 起服务线程
+│   ├── config.py             # 配置（IP/端口/RTSP/参数默认值），支持 config.json 覆盖
+│   ├── core/
+│   │   ├── state.py          # FlightState 数据类 + 线程安全快照
+│   │   ├── events.py         # 进程内事件总线（告警/状态变更）
+│   │   └── geo.py            # WGS84 距离/方位/ENU 换算（纯函数，必测）
+│   ├── link/
+│   │   ├── mavlink_client.py # pymavlink 封装：连接/心跳/遥测/任务上传
+│   │   └── mission.py        # 航点构造、校验、上传、到达判定
+│   ├── video/
+│   │   ├── pipeline.py       # ffmpeg 子进程：解码到 stdout + 同时 mp4 remux
+│   │   ├── recorder.py       # 录制控制、文件命名、磁盘检查
+│   │   └── snapshot.py       # 截图
+│   ├── ui/
+│   │   ├── main_window.py    # 三区布局
+│   │   ├── video_view.py     # 视频显示 + OSD 叠加
+│   │   ├── map_view.py       # QML Map（WGS84 瓦片）+ 目标点交互
+│   │   └── panels.py         # 状态面板、告警区、任务条、检查清单对话框
+│   ├── service/
+│   │   ├── api.py            # FastAPI 路由
+│   │   └── ws.py             # WebSocket 遥测推送
+│   └── logging_setup.py
+├── tests/
+│   ├── test_geo.py
+│   ├── test_mission_validate.py
+│   └── test_protocol_codec.py   # P3：与 DLL 对拍
+├── tools/
+│   ├── probe_rtsp.py         # ffprobe 元信息
+│   └── sniff_55555.md        # 抓包操作步骤
+├── flights/                  # 飞行数据（gitignore）
+├── config.json
+├── pyproject.toml / requirements.txt
+└── README.md
+```
+
+## 3. 视频管线（P1 关键）
+
+**单一 RTSP 连接，双输出**，避免吊舱多客户端限制（待验证 V4）：
+
+```bash
+ffmpeg -hide_banner -loglevel warning \
+  -rtsp_transport tcp -i "rtsp://192.168.1.99:1234/test.sdp" \
+  -map 0:v -c:v copy -movflags +faststart "flights/<ts>/video.mp4"  \   # 零转码录制
+  -map 0:v -vf scale=1280:720 -f rawvideo -pix_fmt bgra -            # 解码给界面
+```
+
+- 读 stdout 的原始帧（720p BGRA ≈ 3.7 MB/帧 → 92 MB/s，需要 `bufsize` 与读线程满速消费；1080p 直接读会更吃力，故显示降采样到 720p，**录制仍是 1080p 原样**）。
+- 主线程只做 `QImage` 转换与 `setPixmap`；帧读取在 `QThread` 里阻塞 `read()`。
+- 断流检测：ffmpeg 进程退出 或 5 s 无帧 → 指数退避重启（1/2/4/8 s 上限）。
+- 备选实现：`PyAV`（若 pip 可用且愿意加依赖，可直接拿 `VideoFrame` 并 `remux`）。
+- 截图：保存**当前显示帧**（720p）；如需 1080p 原图，用 ffmpeg 独立拉一帧（会多一条连接，视 V4 结果）。
+
+## 4. MAVLink 链路（P1/P2）
+
+- 连接：`mavutil.mavlink_connection('udpin:0.0.0.0:1120', source_system=255)`；飞机侧主动发到该端口（与 QGC 配置一致）。
+- 请求数据流：`REQUEST_DATA_STREAM` 或 `SET_MESSAGE_INTERVAL`（PX4 用后者），至少开启 `ATTITUDE / GLOBAL_POSITION_INT / SYS_STATUS / BATTERY_STATUS / GPS_RAW_INT / HEARTBEAT / VFR_HUD / MISSION_CURRENT`。
+- 遥测解析为 `FlightState`（WGS84 + 相对高度），10 Hz 写 CSV，5 Hz 推 UI/WS。
+- **任务上传**（P2）：
+  1. `MISSION_COUNT`(1) → 收 `MISSION_REQUEST_INT` → `MISSION_ITEM_INT`(lat/lon 为 int32 deg*1e7, alt 相对高度, `MAV_FRAME_GLOBAL_RELATIVE_ALT_INT`, `MAV_CMD_NAV_WAYPOINT`) → `MISSION_ACK`；
+  2. 回读校验（`MISSION_REQUEST_LIST` 对拍）；
+  3. 等待飞手拨杆切模式（**不调用 `set_mode`**，见 PRD C1）。
+- 到达判定：本地用 `/api` 上报的 `GLOBAL_POSITION_INT` 与目标点算水平距离，≤3 m 且高度差 ≤1 m 持续 3 s。
+- 中止：`MISSION_CLEAR_ALL`（清除航点）+ 本地停止监测；不 touch 模式。
+
+## 5. 地图（P2）
+
+- **QML `Map` + `Plugin(name="osm")` + 自定义 `osm.mapping.custom.host`**（QGC 同款思路），瓦片模板 `https://<host>/{z}/{x}/{y}.png`。
+- 底图必须 **WGS84**：
+  - 首选**天地图**（CGCS2000≈WGS84，无偏移，需申请 key，注意其瓦片为 TMS 行号，需 `{-y}` 处理）；
+  - 兜底 **OSM/Esri**（境外源，可能慢，但坐标正确）；
+  - **禁止**高德/腾讯/百度瓦片（GCJ-02/BD-09 偏移）。
+- 缓存：`QNetworkDiskCache` 目录 `cache/tiles`，容量上限 2 GB；已缓存区域断网可用。
+- 交互：单击落点 → 显示与起飞点连线 + 距离/方位 → 写入任务条；支持拖拽微调。
+
+## 6. 服务接口（FastAPI）
+
+- uvicorn 在独立线程运行，`127.0.0.1:8000`；CORS 仅本机。
+- 契约见 PRD FR-6。错误码：
+
+| code | 含义 |
+| --- | --- |
+| `NOT_CONNECTED` | 飞机未连接 |
+| `CHECKLIST_INCOMPLETE` | 飞行前检查清单未完成 |
+| `VALIDATION_FAILED` | 距离/高度/电量/GPS 校验失败（附原因） |
+| `BUSY` | 已有任务在执行 |
+| `VIDEO_UNAVAILABLE` | 视频流异常 |
+
+- 指令接口幂等：`mission` 带 `client_request_id`，重复请求返回同一任务。
+
+## 7. 线程/并发规则
+
+| 组件 | 线程 | 规则 |
+| --- | --- | --- |
+| Qt UI | 主线程 | 只做渲染；不阻塞 |
+| MavlinkWorker | QThread | 独占 socket；解析后发信号 |
+| VideoWorker | QThread | 独占 ffmpeg 子进程与 stdout |
+| uvicorn | 线程 | 只读写 `FlightState` 快照与事件队列，不直接操作 socket |
+| 录制写盘 | VideoWorker 内 | 由 ffmpeg 自己做，Python 不碰视频字节 |
+
+## 8. 依赖与安装
+
+```
+# 用 py（不要用 python，商店占位符）
+py -m venv .venv
+.venv\Scripts\activate
+pip install PyQt5==5.15.11 pymavlink fastapi "uvicorn[standard]" pyserial numpy pytest
+# ffmpeg 已在 PATH：C:\Windows\system32\ffmpeg.exe
+```
+
+`requirements.txt` 固定版本；不引入 OpenCV（用 ffmpeg 子进程即可，省 60 MB）。
+
+## 9. 测试策略
+
+- `test_geo.py`：已知坐标对（北京/成都）距离、方位、ENU 换算误差 <0.5 m。
+- `test_mission_validate.py`：301 m 拒绝、高度越界拒绝、电量不足拒绝、清单未完成拒绝。
+- `test_protocol_codec.py`（P3）：同一结构体分别用 Python 与 `libcommunication_x86_64.dll` 编码，逐字节比对；用 ctypes 调 DLL 的 `encodeMsg`/`checksum` 做真值（DLL 在 `C:\PromeTools\...`，测试机上存在才跑，标记为 skip）。
+- 无飞机时：录制 5 min 样例视频 + 造 CSV 回放桩，跑通 UI 与校验逻辑。
+
+## 10. P1 任务拆分（2 周，可按天对账）
+
+| 天 | 任务 | 产出 |
+| --- | --- | --- |
+| D1 | 环境：venv、依赖、项目骨架、日志；跑通 V1/V3/V4 验证 | `requirements.txt`、验证记录 |
+| D2–D3 | VideoWorker：ffmpeg 双输出、断流重连、Qt 显示 | 能播放，能同时录制 |
+| D4 | 截图、录制控制、磁盘告警、视频状态栏 | FR-2 完成 |
+| D5–D6 | MavlinkWorker：连接、心跳、遥测解析、断链检测 | 遥测面板可用 |
+| D7 | OSD 叠加、CSV 日志、飞行目录 | FR-3/FR-5 部分完成 |
+| D8 | FastAPI：`/state`、`/stream`（WS） | 其他项目可读 |
+| D9 | 联调：真机对照 QGC 字段（AC-4） | 对照记录 |
+| D10 | 缺陷修复、打包脚本、AC-1~AC-4 验收 | P1 交付 |
+
+## 11. 已知技术风险（技术层）
+
+| 风险 | 缓解 |
+| --- | --- |
+| 720p 原始帧通过管道吞吐瓶颈 | 先测 `ffmpeg -f rawvideo` 吞吐；不行改用 PyAV/`-vf fps=15` 降帧 |
+| PyQt5 QtLocation 的 osm 自定义 host 在 5.15 上是否可用 | D1 用最小 QML 验证；不行改用 `QWebEngineView + Leaflet`（已装 PyQtWebEngine） |
+| 吊舱 RTSP 只允许单客户端 | 用单连接 tee 方案（已设计） |
+| Windows 防火墙拦截 UDP 1120 | 首次连接引导用户放行，检查清单里体现 |
+| PX4 参数 `SYS_HITL`/数据流频率不足导致遥测稀疏 | 用 `SET_MESSAGE_INTERVAL` 强制 |
