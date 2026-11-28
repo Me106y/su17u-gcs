@@ -17,6 +17,33 @@
 | **P2.1 瓦片地图** | ✅ 完成 | WGS84 瓦片（OSM/Esri/天地图）+ 磁盘缓存 + 离线降级 |
 | P3 Prometheus 协议 | ⬜ 未开始 | 协议已逆向完成，见 [docs/PROTOCOL.md](docs/PROTOCOL.md) |
 
+## 快捷启动（桌面）
+
+首次使用执行一次（会在桌面创建 3 个带图标的快捷方式；移动项目目录后重跑即可）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\make_shortcuts.ps1
+```
+
+| 桌面快捷方式 | 作用 |
+| --- | --- |
+| **SU17U 地面站** | 真实模式：拉吊舱 RTSP + 监听 MAVLink UDP 1120 |
+| **SU17U 地面站（演示）** | 无飞机演示：合成遥测 + 本地测试视频 + 自动下发 72m 目标点 |
+| **SU17U 链路自检** | 检查图传链路 / 机载电脑 / 吊舱 RTSP / 飞控 MAVLink，并给出结论 |
+
+命令行等价用法：
+
+```powershell
+.\launch.ps1                 # 真实模式
+.\launch.ps1 -Demo -DemoMission   # 演示模式 + 自动下发目标
+.\tools\check_link.ps1 -Scan -Wait   # 链路自检
+.\run.bat --demo             # 老入口（直接跑 python，不经过启动器）
+```
+
+启动器行为：`.venv` 不存在时自动创建并安装依赖；程序异常退出时保留窗口并提示。
+
+图标重新生成：`powershell -File tools\make_icon.ps1`（输出 `assets/icon.ico` / `assets/icon-256.png`）。
+
 ## 快速开始
 
 ```powershell
