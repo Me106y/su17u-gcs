@@ -1,12 +1,9 @@
-﻿# SU17U-GCS 启动器：自动准备运行环境并启动地面站
+# SU17U-GCS 启动器（带控制台日志，用于排查问题）
+# 正常使用请用桌面快捷方式（直接启动 Qt 界面）；本脚本保留控制台，能看到报错与退出码。
 # 用法：
-#   .\launch.ps1              # 真实模式（RTSP + MAVLink）
-#   .\launch.ps1 -Demo        # 演示模式（无需飞机）
-#   .\launch.ps1 -Demo -DemoMission   # 演示模式并自动下发一个目标点
-#   .\launch.ps1 -Selftest 20 # 无界面自测
+#   .\launch.ps1                  # 真实模式（RTSP + MAVLink）
+#   .\launch.ps1 -Selftest 10     # 只读自检（不下发任何指令）
 param(
-    [switch]$Demo,
-    [switch]$DemoMission,
     [switch]$NoApi,
     [int]$Selftest = 0,
     [int]$ApiPort = 0,
@@ -37,8 +34,6 @@ try {
     }
 
     $appArgs = @('-m', 'app.main')
-    if ($Demo) { $appArgs += '--demo' }
-    if ($DemoMission) { $appArgs += '--demo-mission' }
     if ($NoApi) { $appArgs += '--no-api' }
     if ($Selftest -gt 0) { $appArgs += @('--selftest', "$Selftest") }
     if ($ApiPort -gt 0) { $appArgs += @('--port', "$ApiPort") }

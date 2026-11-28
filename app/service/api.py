@@ -50,7 +50,6 @@ def create_app(service: FlightService, cfg: Config) -> FastAPI:
             "ok": True,
             "connected": snap["telemetry"]["connected"],
             "video_state": snap["video"]["state"],
-            "demo": cfg.demo,
         }
 
     @app.get("/api/v1/state")

@@ -34,7 +34,7 @@ class VideoView(QWidget):
         if self._img is None:
             painter.setPen(QColor("#888888"))
             painter.setFont(QFont("Microsoft YaHei", 12))
-            painter.drawText(self.rect(), Qt.AlignCenter, "无视频信号\n（检查 RTSP 链路或使用 --demo）")
+            painter.drawText(self.rect(), Qt.AlignCenter, "无视频信号\n（检查 RTSP 链路 / 吊舱电源）")
             painter.end()
             return
 

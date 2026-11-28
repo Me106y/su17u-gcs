@@ -16,19 +16,17 @@ $sh = New-Object -ComObject WScript.Shell
 
 # 主快捷方式直接指向 pythonw.exe（无控制台窗口，双击就是 Qt 界面）
 if (-not (Test-Path $pythonw)) {
-    Write-Host '警告：未找到 .venv\Scripts\pythonw.exe，先运行一次 .\run.bat 或 launch.ps1 初始化环境' -ForegroundColor Yellow
+    Write-Host '警告：未找到 .venv\Scripts\pythonw.exe，先运行一次 .\launch.ps1 初始化环境' -ForegroundColor Yellow
     Write-Host '      将回退为通过 PowerShell 启动器启动（会带一个控制台窗口）' -ForegroundColor Yellow
 }
+$launchTarget = if (Test-Path $pythonw) { $pythonw } else { $ps }
+$launchArgs = if (Test-Path $pythonw) { '-m app.main' } else { "-NoProfile -ExecutionPolicy Bypass -File ""$root\launch.ps1""" }
 
 $defs = @(
     @{ Name = 'SU17U 地面站'
-       Target = $(if (Test-Path $pythonw) { $pythonw } else { $ps })
-       Args = $(if (Test-Path $pythonw) { '-m app.main' } else { "-NoProfile -ExecutionPolicy Bypass -File ""$root\launch.ps1""" })
-       Desc = '启动 SU17U 自研地面站（真实模式：RTSP + MAVLink）' },
-    @{ Name = 'SU17U 地面站（演示）'
-       Target = $(if (Test-Path $pythonw) { $pythonw } else { $ps })
-       Args = $(if (Test-Path $pythonw) { '-m app.main --demo --demo-mission' } else { "-NoProfile -ExecutionPolicy Bypass -File ""$root\launch.ps1"" -Demo -DemoMission" })
-       Desc = '无飞机演示模式：合成遥测 + 本地测试视频 + 自动下发目标点' },
+       Target = $launchTarget
+       Args = $launchArgs
+       Desc = '打开 SU17U 自研地面站（真实链路：RTSP 视频 + MAVLink 遥测）' },
     @{ Name = 'SU17U 地面站（调试窗口）'
        Target = $ps
        Args = "-NoProfile -ExecutionPolicy Bypass -File ""$root\launch.ps1"""

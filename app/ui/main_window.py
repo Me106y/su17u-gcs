@@ -1,4 +1,4 @@
-﻿"""主窗口：视频 + 状态 + 告警。"""
+"""主窗口：视频 + 状态 + 告警。"""
 from __future__ import annotations
 
 import logging
@@ -32,7 +32,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.service = service
         self.cfg = cfg
-        self.setWindowTitle(f"SU17U-GCS  {'[演示模式]' if cfg.demo else ''}")
+        self.setWindowTitle("SU17U-GCS")
         self.resize(1360, 820)
 
         self._build_ui()

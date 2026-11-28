@@ -71,7 +71,7 @@ class FlightService(QObject):
     # ------------------------------------------------------------------
     def start(self) -> None:
         log.info("会话目录: %s", self.session_dir)
-        self.flight_log.event("session_start", demo=self.cfg.demo,
+        self.flight_log.event("session_start",
                               api=f"{self.cfg.api_host}:{self.cfg.api_port}")
         self.video.start()
         self.mav.start()

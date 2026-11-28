@@ -12,6 +12,5 @@
   "map_provider": "osm",
   "map_zoom": 17,
   "map_key": "",
-  "map_cache_dir": "cache/tiles",
-  "demo": false
+  "map_cache_dir": "cache/tiles"
 }

@@ -185,7 +185,7 @@ pip install PyQt5==5.15.11 pymavlink fastapi "uvicorn[standard]" pyserial numpy 
 | 状态源 | `app/core/state.py` | ✅ 遥测/视频/告警快照，线程安全 |
 | 视频管线 | `app/video/pipeline.py` | ✅ ffmpeg 解码 → QImage，断流指数退避重连 |
 | 录制 | `app/video/recorder.py` | ✅ `-c copy` 零转码 mp4，可优雅停止 |
-| MAVLink | `app/link/mavlink_client.py` | ✅ UDP 1120 连接/心跳/超时/遥测解析 + 演示模式 |
+| MAVLink | `app/link/mavlink_client.py` | ✅ UDP 1120 连接/心跳/超时/遥测解析/航点上传（仅真实链路） |
 | 日志 | `app/core/flight_log.py` | ✅ `telemetry.csv` + `flight.json`，每次运行独立目录 |
 | 服务 | `app/core/service.py`、`app/service/api.py`、`app/service/hub.py` | ✅ REST + WebSocket，录制/截图控制 |
 | UI | `app/ui/*.py` | ✅ 三区布局 + OSD + 状态面板 + 告警 |
@@ -205,28 +205,23 @@ pip install PyQt5==5.15.11 pymavlink fastapi "uvicorn[standard]" pyserial numpy 
 ### 12.3 自测与验收（AC-1 ~ AC-4）
 
 ```powershell
-# 单元测试
-.venv\Scripts\python.exe -m pytest            # 19 passed
+# 单元测试（纯函数，不含任何模拟数据）
+.venv\Scripts\python.exe -m pytest
 
-# 无界面自测（演示模式，10 秒）
-.venv\Scripts\python.exe -m app.main --demo --selftest 10 --port 8765
+# 只读自检（不发送任何控制/任务指令）
+.venv\Scripts\python.exe -m app.main --selftest 10 --port 8765
 
 # 界面截图留档
-.venv\Scripts\python.exe -m app.main --demo --no-api --shot docs/images/p1-demo-ui.png --shot-delay 7
+.venv\Scripts\python.exe -m app.main --no-api --shot docs/images/real-mode-idle.png --shot-delay 6
 ```
 
-实测结果（2026-11-28，演示模式）：
+自检项：`api_ready / telemetry_connected / telemetry_has_fix / video_playing / video_frames_gt_0 / record_started / snapshot_saved`。
+检查项全部通过才返回 0；飞机链路未上线时如实返回 1（不会伪造通过）。
 
-| 检查项 | 结果 |
-| --- | --- |
-| 遥测连接 / 有效定位 | ✅ / ✅ |
-| 视频帧数、播放状态 | ✅ 192 帧 / 26.4 fps（8 秒） |
-| HTTP API 可用 | ✅ `/api/v1/health`、`/state` |
-| 录制启动/停止 | ✅ 生成 mp4 |
-| 截图保存 | ✅ `flights/<会话>/screenshots/*.png` |
-| 单元测试 | ✅ 19 passed |
+当前实测（2026-11-28，飞机侧主机不在线）：API ✅、视频 ❌（RTSP 不可达）、遥测 ❌（MAVLink 无数据）、
+界面正确显示"无视频信号 / 等待 GPS 定位 / 状态 --"。留档：`docs/images/real-mode-idle.png`。
 
-> 真实飞机上的 AC-1~AC-4 仍需按 `docs/RESEARCH-NOTES.md §7` 的 V1~V6 验证清单实测。
+> 真机 AC-1~AC-4 需按 `docs/RESEARCH-NOTES.md §7` 的 V1~V6 验证清单实测。
 
 ## 13. P2 实现状态（2026-11-28）
 
@@ -239,32 +234,26 @@ pip install PyQt5==5.15.11 pymavlink fastapi "uvicorn[standard]" pyserial numpy 
 | 航点上传 | `app/link/mavlink_client.py` | MISSION_COUNT → MISSION_REQUEST_INT 循环 → MISSION_ITEM_INT → MISSION_ACK（15s 超时），清除走 MISSION_CLEAR_ALL |
 | 任务状态机 | `app/core/service.py` | idle → uploading → uploaded → flying → arrived / failed / cleared；1Hz 更新距目标距离并判定到达（3m） |
 | 检查清单 | `app/ui/mission_ui.py` | 7 项硬门禁，未全选则上传按钮禁用 |
-| 地图（第一版） | `app/ui/mission_ui.py::MiniMap` | **无瓦片相对视图**：HOME 原点、北向上、飞机航向、目标连线、比例尺、**点击地图选点**（WGS84 反算经纬度） |
+| 相对视图 | `app/ui/mission_ui.py::MiniMap` | HOME 原点、北向上、飞机航向、目标连线、比例尺、点击选点（WGS84 反算经纬度） |
 | 任务面板 | `app/ui/mission_ui.py::MissionPanel` | 经纬度/高度/速度输入、校验、上传（二次确认）、清除、检查清单 |
 | API | `app/service/api.py` | `POST /mission`（含 confirm + 错误码）、`POST /mission/cancel`、`GET/POST /checklist`、`GET /mission` |
-| 演示 | `--demo-mission` | 演示模式自动下发 72m 目标并模拟飞行到点 |
 
-### 13.2 自测结果（演示模式，20s）
+> **数据真实性原则**：软件没有任何模拟/演示数据源。验证只依赖 (1) 纯函数单测；(2) 真实链路；
+> (3) 只读自检。没有数据时界面显示 `--` / 空状态，不显示伪造数值。
 
-```powershell
-.venv\Scripts\python.exe -m app.main --demo --selftest 20 --port 8767
-```
+### 13.2 已知缺口（P2 剩余）
 
-10 项检查全部通过：遥测连接 / 有效定位 / 视频有帧 / 视频播放 / API / 清单 / **航点上传(200)** / **到达目标(3.3s, 距离 0.006m)** / 录制 / 截图。界面留档：`docs/images/p2-demo-mission.png`。
-
-### 13.3 已知缺口（P2 剩余）
-
-1. **瓦片地图未做**：当前是相对位置小地图。瓦片地图需要处理 WGS84 瓦片源（天地图 key / OSM）、离线缓存、GCJ-02 禁用校验，约 2~3 天，列入 P2.1。
-2. **真机未验证**：V1（遥控器能否切 PX4 任务模式）、V4（RTSP 多客户端）仍需实测。
-3. 任务执行中「距离目标」依赖遥测到位；真机上需确认 PX4 是否回传 `MISSION_CURRENT`（当前未用，仅本地计算距离）。
+1. **真机未验证**：V1（遥控器能否切 PX4 任务模式）、V4（RTSP 多客户端）、V5（55555 抓包）仍需实测。
+2. 任务执行中「距离目标」依赖遥测到位；真机上需确认 PX4 是否回传 `MISSION_CURRENT`（当前未用，仅本地计算距离）。
+3. 真实飞行验收 AC-5（飞到目标点 ≤3m）尚未进行。
 
 ### 13.4 P2.1 瓦片地图（已完成）
 
 - `app/core/tilemath.py`：WGS84 ↔ Web Mercator 纯函数（`lonlat_to_pixel` / `pixel_to_lonlat` / `tile_index` / `tile_bounds` / `meters_per_pixel`），6 个单测含柏林 z13 已知瓦片 (4400,2687)。
 - `app/ui/tile_map.py`：XYZ 瓦片地图（OSM / Esri / 天地图三源，**全部 WGS84**），内存 + 磁盘缓存（`cache/tiles/<z>/<x>/<y>.png`），拖动平移、滚轮缩放、双击回中、单击选点、比例尺、归属标注；无瓦片时降级为深色网格仍可操作。
+- **无定位不显示地图**：启动时没有真实定位数据，地图显示"等待 GPS 定位…"，不预置任何默认坐标。
 - 视图切换：`MapView` 提供「瓦片地图 / 相对视图」两个 Tab，共用同一 `targetClicked`。
 - 配置：`map_provider`（osm|esri|tianditu）、`map_zoom`、`map_key`（天地图 tk）、`map_cache_dir`。
 
 **踩坑（重要）**：不能在 `paintEvent` 里直接发 `QNetworkAccessManager` 请求——实测会在 Qt 网络回调中重入导致 **access violation（0xC0000005 崩溃）**。正确做法：paint 只查缓存并把缺失瓦片放入 `_missing`，由 `QTimer.singleShot` 延后到 `_pump()` 统一发请求；`finished` 回调里也不直接 `update()`，改为 `QTimer.singleShot(0, self.update)`。
 
-界面留档：`docs/images/p2-map.png`（成都上空 OSM 瓦片 + HOME/TARGET + 到达状态）。

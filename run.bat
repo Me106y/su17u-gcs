@@ -1,7 +1,6 @@
 @echo off
 REM SU17U-GCS 启动入口（Windows 双击/命令行均可用）
-REM 用法：run.bat            真实模式
-REM       run.bat --demo     演示模式（无飞机可看界面）
+REM 用法：run.bat           真实模式（需要飞机链路在线）
 setlocal
 cd /d "%~dp0"
 

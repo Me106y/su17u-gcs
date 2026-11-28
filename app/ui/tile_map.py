@@ -62,7 +62,8 @@ class TileMap(QWidget):
         self.cfg = cfg
         self.provider = TILE_PROVIDERS.get(cfg.map_provider, TILE_PROVIDERS["osm"])
         self._zoom = int(max(3, min(self.provider["max_zoom"], cfg.map_zoom)))
-        self._center: Tuple[float, float] = (30.5728, 104.0668)
+        # 无真实定位前不显示任何地图位置（不预置任何"默认坐标"）
+        self._center: Optional[Tuple[float, float]] = None
         self.follow = True
         self._home: Optional[Tuple[float, float]] = None
         self._plane: Optional[Tuple[float, float]] = None
@@ -89,6 +90,9 @@ class TileMap(QWidget):
         self._home, self._plane, self._yaw, self._target = home, plane, yaw, target
         if plane and self.follow:
             self._center = plane
+        elif self._center is None and home:
+            # 有起飞点但飞机位置暂缺时，以起飞点为中心
+            self._center = home
         self.update()
 
     def set_zoom(self, z: int) -> None:
@@ -186,16 +190,24 @@ class TileMap(QWidget):
     # ------------------------------------------------------------------
     # 坐标换算
     # ------------------------------------------------------------------
-    def _center_px(self) -> Tuple[float, float]:
+    def _center_px(self) -> Optional[Tuple[float, float]]:
+        if self._center is None:
+            return None
         return tilemath.lonlat_to_pixel(self._center[0], self._center[1], self._zoom)
 
-    def _screen(self, lat: float, lon: float) -> QPointF:
-        cx, cy = self._center_px()
+    def _screen(self, lat: float, lon: float) -> Optional[QPointF]:
+        c = self._center_px()
+        if c is None:
+            return None
+        cx, cy = c
         x, y = tilemath.lonlat_to_pixel(lat, lon, self._zoom)
         return QPointF(x - cx + self.width() / 2, y - cy + self.height() / 2)
 
-    def _screen_to_lonlat(self, pos: QPointF) -> Tuple[float, float]:
-        cx, cy = self._center_px()
+    def _screen_to_lonlat(self, pos: QPointF) -> Optional[Tuple[float, float]]:
+        c = self._center_px()
+        if c is None:
+            return None
+        cx, cy = c
         x = cx + pos.x() - self.width() / 2
         y = cy + pos.y() - self.height() / 2
         return tilemath.pixel_to_lonlat(x, y, self._zoom)
@@ -204,7 +216,16 @@ class TileMap(QWidget):
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QPainter(self)
         p.fillRect(self.rect(), QColor("#0b1220"))
-        cx, cy = self._center_px()
+        c = self._center_px()
+        if c is None:
+            # 没有真实定位数据时不显示地图位置（不预置任何"默认坐标"）
+            p.setPen(QColor("#6b7280"))
+            p.setFont(QFont("Microsoft YaHei", 10))
+            p.drawText(self.rect(), Qt.AlignCenter,
+                       "等待 GPS 定位…\n（连接飞控并取得有效定位后显示地图）")
+            p.end()
+            return
+        cx, cy = c
         left = cx - self.width() / 2
         top = cy - self.height() / 2
         tx0, ty0 = int(left // TILE), int(top // TILE)
@@ -235,36 +256,41 @@ class TileMap(QWidget):
         p.end()
 
     def _draw_overlays(self, p: QPainter) -> None:
+        if self._center is None:
+            return
         # HOME
         if self._home:
             hs = self._screen(*self._home)
-            p.setPen(QPen(QColor("#22c55e"), 2))
-            p.drawEllipse(hs, 5, 5)
-            p.setFont(QFont("Consolas", 8))
-            p.drawText(QPointF(hs.x() + 7, hs.y() + 4), "HOME")
+            if hs is not None:
+                p.setPen(QPen(QColor("#22c55e"), 2))
+                p.drawEllipse(hs, 5, 5)
+                p.setFont(QFont("Consolas", 8))
+                p.drawText(QPointF(hs.x() + 7, hs.y() + 4), "HOME")
         # TARGET + 连线
         if self._target and self._home:
             ts = self._screen(*self._target)
             hs = self._screen(*self._home)
-            p.setPen(QPen(QColor("#ef4444"), 2, Qt.DashLine))
-            p.drawLine(hs, ts)
-            p.setPen(QPen(QColor("#ef4444"), 2))
-            p.drawLine(QPointF(ts.x() - 5, ts.y() - 5), QPointF(ts.x() + 5, ts.y() + 5))
-            p.drawLine(QPointF(ts.x() - 5, ts.y() + 5), QPointF(ts.x() + 5, ts.y() - 5))
-            p.drawText(QPointF(ts.x() + 8, ts.y() - 8), "TARGET")
+            if ts is not None and hs is not None:
+                p.setPen(QPen(QColor("#ef4444"), 2, Qt.DashLine))
+                p.drawLine(hs, ts)
+                p.setPen(QPen(QColor("#ef4444"), 2))
+                p.drawLine(QPointF(ts.x() - 5, ts.y() - 5), QPointF(ts.x() + 5, ts.y() + 5))
+                p.drawLine(QPointF(ts.x() - 5, ts.y() + 5), QPointF(ts.x() + 5, ts.y() - 5))
+                p.drawText(QPointF(ts.x() + 8, ts.y() - 8), "TARGET")
         # 飞机
         if self._plane:
             ps = self._screen(*self._plane)
-            ang = math.radians(self._yaw)
-            size = 9
-            tri = QPolygonF([
-                QPointF(ps.x() + size * math.cos(ang), ps.y() - size * math.sin(ang)),
-                QPointF(ps.x() + size * math.cos(ang + 2.5), ps.y() - size * math.sin(ang + 2.5)),
-                QPointF(ps.x() + size * math.cos(ang - 2.5), ps.y() - size * math.sin(ang - 2.5)),
-            ])
-            p.setBrush(QColor("#f59e0b"))
-            p.setPen(QPen(QColor("#fbbf24"), 1))
-            p.drawPolygon(tri)
+            if ps is not None:
+                ang = math.radians(self._yaw)
+                size = 9
+                tri = QPolygonF([
+                    QPointF(ps.x() + size * math.cos(ang), ps.y() - size * math.sin(ang)),
+                    QPointF(ps.x() + size * math.cos(ang + 2.5), ps.y() - size * math.sin(ang + 2.5)),
+                    QPointF(ps.x() + size * math.cos(ang - 2.5), ps.y() - size * math.sin(ang - 2.5)),
+                ])
+                p.setBrush(QColor("#f59e0b"))
+                p.setPen(QPen(QColor("#fbbf24"), 1))
+                p.drawPolygon(tri)
         # 比例尺
         mpp = tilemath.meters_per_pixel(self._center[0], self._zoom)
         target_px = 120.0

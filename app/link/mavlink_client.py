@@ -1,10 +1,8 @@
-"""MAVLink 链路（P1 只做连接/心跳/遥测；P2 增加任务上传）。
+"""MAVLink 链路：连接 / 心跳 / 遥测 / 航点上传。
 
-两种模式：
-- 真实模式：`udpin:0.0.0.0:1120` 监听飞控发来的 MAVLink（与 QGC 同款配置）；
-- 演示模式（--demo）：本地合成遥测，便于无飞机时开发/自测。
+只做真实链路。没有数据时状态保持 unknown/None，界面显示 `--`，**不产生任何模拟数据**。
 
-安全约束 C1：本模块 **不发送** 任何解锁/起降/模式切换指令。
+安全约束 C1：本模块不发送解锁/起降/模式切换指令，只允许上传/清除航点。
 """
 from __future__ import annotations
 
@@ -17,7 +15,6 @@ from typing import Any, Dict, List, Optional
 from PyQt5.QtCore import QThread, pyqtSignal
 
 from app.config import Config
-from app.core import geo
 
 log = logging.getLogger(__name__)
 
@@ -37,7 +34,7 @@ _MSG_INTERVALS = {
 class MavlinkWorker(QThread):
     telemetry = pyqtSignal(dict)
     linkChanged = pyqtSignal(bool)
-    missionEvent = pyqtSignal(dict)   # {type: uploading|ack|error|cleared|arrived, ...}
+    missionEvent = pyqtSignal(dict)   # {type: uploading|progress|ack|error|cleared, ...}
 
     def __init__(self, cfg: Config, parent=None) -> None:
         super().__init__(parent)
@@ -45,13 +42,11 @@ class MavlinkWorker(QThread):
         self._stop = False
         self._mission_lock = threading.Lock()
         self._mission_req: Optional[Dict[str, Any]] = None
-        self._demo_target: Optional[Dict[str, Any]] = None
-        self._demo_arrived = False
         self._state: Dict[str, Any] = {
             "connected": False, "lat": None, "lon": None, "alt_rel": None, "alt_msl": None,
-            "groundspeed": 0.0, "roll": 0.0, "pitch": 0.0, "yaw": 0.0,
-            "battery_voltage": 0.0, "battery_pct": -1, "satellites": 0, "fix_type": 0,
-            "mode": "UNKNOWN", "armed": False, "source": "demo" if cfg.demo else "mavlink",
+            "groundspeed": None, "roll": None, "pitch": None, "yaw": None,
+            "battery_voltage": None, "battery_pct": None, "satellites": None, "fix_type": None,
+            "mode": None, "armed": None, "source": "mavlink",
         }
         self._last_emit = 0.0
         self._last_rx = 0.0
@@ -60,27 +55,27 @@ class MavlinkWorker(QThread):
     def stop(self) -> None:
         self._stop = True
 
+    def _emit(self, force: bool = False) -> None:
+        now = time.time()
+        if not force and now - self._last_emit < 0.05:  # ≤20Hz
+            return
+        self._last_emit = now
+        self._state["ts"] = now
+        self.telemetry.emit(dict(self._state))
+
+    def run(self) -> None:
+        self._run_real()
+
     # ------------------------------------------------------------------
-    # 任务（P2）：上传 / 清除
+    # 任务：上传 / 清除
     # ------------------------------------------------------------------
     def request_mission_upload(self, items: List[Dict[str, Any]]) -> None:
         with self._mission_lock:
             self._mission_req = {"type": "upload", "items": items, "ts": time.time()}
-        if self.cfg.demo and items:
-            it = items[0]
-            self._demo_target = {"lat": it["x"] / 1e7, "lon": it["y"] / 1e7,
-                                 "alt_rel": float(it["z"]), "speed": float(it.get("speed", 3.0))}
-            self._demo_arrived = False
-            log.info("演示模式任务已下发: %.6f, %.6f @ %.1fm", it["x"] / 1e7, it["y"] / 1e7, it["z"])
-            self.missionEvent.emit({"type": "ack", "ok": True, "demo": True, "result": 0})
 
     def request_mission_clear(self) -> None:
         with self._mission_lock:
             self._mission_req = {"type": "clear", "ts": time.time()}
-        if self.cfg.demo:
-            self._demo_target = None
-            self._demo_arrived = False
-            self.missionEvent.emit({"type": "cleared", "demo": True})
 
     def _take_mission_req(self) -> Optional[Dict[str, Any]]:
         with self._mission_lock:
@@ -143,90 +138,14 @@ class MavlinkWorker(QThread):
                 return
         self.missionEvent.emit({"type": "cleared", "result": -1})
 
-    def _emit(self, force: bool = False) -> None:
-        now = time.time()
-        if not force and now - self._last_emit < 0.05:  # ≤20Hz
-            return
-        self._last_emit = now
-        self._state["ts"] = now
-        self.telemetry.emit(dict(self._state))
-
-    def run(self) -> None:
-        if self.cfg.demo:
-            self._run_demo()
-        else:
-            self._run_real()
-
     # ------------------------------------------------------------------
-    # 演示模式
-    # ------------------------------------------------------------------
-    def _run_demo(self) -> None:
-        """演示模式：无目标点时绕圈；上传任务后按设定速度飞向目标点并在 1m 内悬停。"""
-        home_lat, home_lon = 30.5728, 104.0668
-        t0 = time.time()
-        pos_lat, pos_lon = home_lat, home_lon
-        log.info("MAVLink 演示模式启动（合成遥测，支持任务飞行）")
-        emitted = False
-        while not self._stop:
-            now = time.time()
-            t = now - t0
-            tgt = self._demo_target
-            if tgt:
-                speed = float(tgt.get("speed", 3.0))
-                step = speed * 0.1
-                dist = geo.haversine_m(pos_lat, pos_lon, tgt["lat"], tgt["lon"])
-                if dist <= max(1.0, step):
-                    pos_lat, pos_lon = tgt["lat"], tgt["lon"]
-                    if not self._demo_arrived:
-                        self._demo_arrived = True
-                        self.missionEvent.emit({"type": "arrived", "lat": pos_lat, "lon": pos_lon})
-                else:
-                    brg = geo.bearing_deg(pos_lat, pos_lon, tgt["lat"], tgt["lon"])
-                    pos_lat, pos_lon = geo.offset_latlon(
-                        pos_lat, pos_lon,
-                        north_m=step * math.cos(math.radians(brg)),
-                        east_m=step * math.sin(math.radians(brg)),
-                    )
-                yaw = geo.bearing_deg(pos_lat, pos_lon, tgt["lat"], tgt["lon"])
-                alt = float(tgt.get("alt_rel", 5.0))
-                mode = "AUTO.MISSION"
-            else:
-                angle = 2 * math.pi * (t / 60.0)  # 60s 一圈
-                radius = 30.0
-                pos_lat, pos_lon = geo.offset_latlon(
-                    home_lat, home_lon,
-                    north_m=radius * math.sin(angle),
-                    east_m=radius * math.cos(angle),
-                )
-                yaw = (math.degrees(angle) + 90.0) % 360.0
-                alt = 5.0 + 0.5 * math.sin(t / 5.0)
-                mode = "AUTO.MISSION" if t > 2.0 else "POSITION"
-            self._state.update({
-                "connected": True, "lat": pos_lat, "lon": pos_lon,
-                "alt_rel": alt, "alt_msl": 500.0 + alt,
-                "groundspeed": 3.0 if tgt else 2.0, "roll": 0.0, "pitch": 0.0,
-                "yaw": float(yaw),
-                "battery_voltage": max(21.0, 25.2 - t * 0.01),
-                "battery_pct": max(0, int(100 - t * 0.1)),
-                "satellites": 12, "fix_type": 3, "mode": mode, "armed": t > 2.0,
-            })
-            if not emitted:
-                emitted = True
-                self.linkChanged.emit(True)
-            self._last_rx = now
-            self._emit()
-            self.msleep(100)
-        self._state["connected"] = False
-        self.linkChanged.emit(False)
-
-    # ------------------------------------------------------------------
-    # 真实模式
+    # 真实链路
     # ------------------------------------------------------------------
     def _run_real(self) -> None:
         try:
             from pymavlink import mavutil
         except ImportError:
-            log.error("pymavlink 未安装，无法连接真实飞控；先 `pip install pymavlink` 或使用 --demo")
+            log.error("pymavlink 未安装，无法连接飞控；先 `pip install pymavlink`")
             return
 
         addr = f"udpin:0.0.0.0:{self.cfg.mavlink_udp_port}"
@@ -257,7 +176,8 @@ class MavlinkWorker(QThread):
                     if not was_link:
                         was_link = True
                         self.linkChanged.emit(True)
-                        log.info("MAVLink 链路已建立 (system=%s component=%s)", conn.target_system, conn.target_component)
+                        log.info("MAVLink 链路已建立 (system=%s component=%s)",
+                                 conn.target_system, conn.target_component)
 
                 linked = (now - self._last_rx) <= self.cfg.link_timeout_s if self._last_rx else False
                 if was_link and not linked:
@@ -304,7 +224,8 @@ class MavlinkWorker(QThread):
             s["lon"] = msg.lon / 1e7
             s["alt_msl"] = msg.alt / 1000.0
             s["alt_rel"] = msg.relative_alt / 1000.0
-            s["yaw"] = (msg.hdg / 100.0) if msg.hdg != 65535 else s.get("yaw", 0.0)
+            if msg.hdg != 65535:
+                s["yaw"] = msg.hdg / 100.0
         elif mtype == "GPS_RAW_INT":
             s["satellites"] = msg.satellites_visible
             s["fix_type"] = msg.fix_type

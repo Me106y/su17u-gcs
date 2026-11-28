@@ -12,14 +12,14 @@
 | 阶段 | 状态 | 说明 |
 | --- | --- | --- |
 | PRD v1.0 | ✅ 定稿 | 需求、约束、里程碑、验收用例、风险表 |
-| **P1 视频 + 遥测** | ✅ 代码完成，演示模式自测通过 | 待真机验证 AC-1~AC-4 |
-| **P2 GPS 设点飞行** | ✅ 完成（代码 + 演示模式端到端验证） | 校验/上传/到达/清单/告警/API/瓦片地图全部可用 |
+| **P1 视频 + 遥测** | ✅ 代码完成 | 真实链路待联调（当前飞机侧主机未上线） |
+| **P2 GPS 设点飞行** | ✅ 代码完成 | 校验/上传/到达/清单/告警/API/瓦片地图；真实飞行待联调 |
 | **P2.1 瓦片地图** | ✅ 完成 | WGS84 瓦片（OSM/Esri/天地图）+ 磁盘缓存 + 离线降级 |
 | P3 Prometheus 协议 | ⬜ 未开始 | 协议已逆向完成，见 [docs/PROTOCOL.md](docs/PROTOCOL.md) |
 
 ## 快捷启动（桌面）
 
-首次使用执行一次（会在桌面创建 4 个带图标的快捷方式；移动项目目录后重跑即可）：
+首次使用执行一次（会在桌面创建 3 个带图标的快捷方式；移动项目目录后重跑即可）：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\make_shortcuts.ps1
@@ -29,8 +29,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\make_shortcuts.ps1
 
 | 桌面快捷方式 | 行为 |
 | --- | --- |
-| **SU17U 地面站** | 直接打开 Qt 界面（真实模式：拉吊舱 RTSP + 监听 MAVLink UDP 1120） |
-| **SU17U 地面站（演示）** | 直接打开 Qt 界面（演示模式：合成遥测 + 本地视频 + 自动下发目标点） |
+| **SU17U 地面站** | 直接打开 Qt 界面（真实链路：拉吊舱 RTSP + 监听 MAVLink UDP 1120） |
 | **SU17U 地面站（调试窗口）** | 带控制台日志启动，排查问题时用（能看到退出码/报错） |
 | **SU17U 链路自检** | 检查图传链路 / 机载电脑 / 吊舱 RTSP / 飞控 MAVLink，并给出结论 |
 
@@ -39,10 +38,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\make_shortcuts.ps1
 命令行等价用法：
 
 ```powershell
-.\launch.ps1                 # 真实模式
-.\launch.ps1 -Demo -DemoMission   # 演示模式 + 自动下发目标
+.\launch.ps1                         # 真实模式（带控制台日志）
+.\launch.ps1 -Selftest 10            # 只读自检（不下发任何指令）
 .\tools\check_link.ps1 -Scan -Wait   # 链路自检
-.\run.bat --demo             # 老入口（直接跑 python，不经过启动器）
+.\run.bat                            # 直接跑 python
 ```
 
 启动器行为：`.venv` 不存在时自动创建并安装依赖；程序异常退出时保留窗口并提示。
@@ -56,21 +55,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\make_shortcuts.ps1
 py -m venv .venv --system-site-packages
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 
-# 演示模式（无飞机、无 RTSP 也能看界面）
-.\run.bat --demo
-
-# 演示"设点飞行"全流程（自动下发 72m 目标并模拟飞到点）
-.\run.bat --demo --demo-mission
-
-# 真实模式（RTSP + MAVLink UDP 1120）
+# 启动（需要飞机链路在线：RTSP + MAVLink）
 .\run.bat
 
-# 单测 / 无界面自测（P1+P2 全链路）
+# 单测 / 只读自检
 .venv\Scripts\python.exe -m pytest
-.venv\Scripts\python.exe -m app.main --demo --selftest 20 --port 8765
+.venv\Scripts\python.exe -m app.main --selftest 10 --port 8765
 ```
 
-界面预览：[P1 视频+遥测](docs/images/p1-demo-ui.png) ｜ [P2 设点飞行](docs/images/p2-demo-mission.png) ｜ [P2 瓦片地图](docs/images/p2-map.png)
+**数据真实性原则：本软件只接真实链路，没有任何 mock/演示数据源。**
+没有数据时界面显示 `--` 或"无视频信号 / 等待 GPS 定位"，绝不显示伪造数值。
+
+界面预览（当前无飞机链路时的真实状态）：[真实模式空状态](docs/images/real-mode-idle.png)
 
 ## 地图（WGS84）
 
