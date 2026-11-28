@@ -19,9 +19,11 @@ def setup_logging(log_dir: Path | str, level: int = logging.INFO) -> logging.Log
         return root
     fh = RotatingFileHandler(log_dir / "gcs.log", maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8")
     fh.setFormatter(logging.Formatter(_FMT))
-    sh = logging.StreamHandler(sys.stderr)
-    sh.setFormatter(logging.Formatter(_FMT))
     root.addHandler(fh)
-    root.addHandler(sh)
+    # pythonw.exe（无控制台）下 sys.stderr 为 None，此时只写文件日志
+    if sys.stderr is not None:
+        sh = logging.StreamHandler(sys.stderr)
+        sh.setFormatter(logging.Formatter(_FMT))
+        root.addHandler(sh)
     root._su17_configured = True  # type: ignore[attr-defined]
     return root

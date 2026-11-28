@@ -39,8 +39,9 @@ def _start_api(service, cfg: Config):
         return None
 
     api_app = create_app(service, cfg)
+    # log_config=None：pythonw 无控制台时 uvicorn 默认日志配置会因 sys.stdout=None 报错
     uv_config = uvicorn.Config(api_app, host=cfg.api_host, port=cfg.api_port,
-                               log_level="warning", access_log=False)
+                               log_level="warning", access_log=False, log_config=None)
     server = uvicorn.Server(uv_config)
     t = threading.Thread(target=server.run, name="uvicorn", daemon=True)
     t.start()
@@ -239,6 +240,19 @@ def main(argv: Optional[list[str]] = None) -> int:
     from app.ui.main_window import MainWindow
 
     app = QApplication(sys.argv if argv is None else [sys.argv[0], *argv])
+    app.setApplicationName("SU17U-GCS")
+    app.setOrganizationName("SU17U")
+    icon_path = PROJECT_ROOT / "assets" / "icon-256.png"
+    if icon_path.exists():
+        from PyQt5.QtGui import QIcon
+
+        app.setWindowIcon(QIcon(str(icon_path)))
+    try:  # 任务栏/Alt-Tab 用独立图标，而不是 python.exe 的图标
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SU17U.GCS")
+    except Exception:  # noqa: BLE001
+        pass
     service = FlightService(cfg)
     server = None if args.no_api else _start_api(service, cfg)
 
@@ -274,5 +288,28 @@ def main(argv: Optional[list[str]] = None) -> int:
     return code
 
 
+def _show_fatal(title: str, text: str) -> None:
+    """pythonw.exe 没有控制台；启动失败时用系统弹窗告知，避免"双击没反应"。"""
+    try:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(0, text, title, 0x10)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except Exception:  # noqa: BLE001 - 无控制台时必须弹窗
+        import traceback
+
+        detail = traceback.format_exc()
+        try:
+            log.exception("启动失败")
+        except Exception:  # noqa: BLE001
+            pass
+        _show_fatal("SU17U-GCS 启动失败", detail[-1500:])
+        raise SystemExit(1)
