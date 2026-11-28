@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import logging
 import math
+import threading
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from PyQt5.QtCore import QThread, pyqtSignal
 
@@ -36,11 +37,16 @@ _MSG_INTERVALS = {
 class MavlinkWorker(QThread):
     telemetry = pyqtSignal(dict)
     linkChanged = pyqtSignal(bool)
+    missionEvent = pyqtSignal(dict)   # {type: uploading|ack|error|cleared|arrived, ...}
 
     def __init__(self, cfg: Config, parent=None) -> None:
         super().__init__(parent)
         self.cfg = cfg
         self._stop = False
+        self._mission_lock = threading.Lock()
+        self._mission_req: Optional[Dict[str, Any]] = None
+        self._demo_target: Optional[Dict[str, Any]] = None
+        self._demo_arrived = False
         self._state: Dict[str, Any] = {
             "connected": False, "lat": None, "lon": None, "alt_rel": None, "alt_msl": None,
             "groundspeed": 0.0, "roll": 0.0, "pitch": 0.0, "yaw": 0.0,
@@ -53,6 +59,89 @@ class MavlinkWorker(QThread):
     # ------------------------------------------------------------------
     def stop(self) -> None:
         self._stop = True
+
+    # ------------------------------------------------------------------
+    # 任务（P2）：上传 / 清除
+    # ------------------------------------------------------------------
+    def request_mission_upload(self, items: List[Dict[str, Any]]) -> None:
+        with self._mission_lock:
+            self._mission_req = {"type": "upload", "items": items, "ts": time.time()}
+        if self.cfg.demo and items:
+            it = items[0]
+            self._demo_target = {"lat": it["x"] / 1e7, "lon": it["y"] / 1e7,
+                                 "alt_rel": float(it["z"]), "speed": float(it.get("speed", 3.0))}
+            self._demo_arrived = False
+            log.info("演示模式任务已下发: %.6f, %.6f @ %.1fm", it["x"] / 1e7, it["y"] / 1e7, it["z"])
+            self.missionEvent.emit({"type": "ack", "ok": True, "demo": True, "result": 0})
+
+    def request_mission_clear(self) -> None:
+        with self._mission_lock:
+            self._mission_req = {"type": "clear", "ts": time.time()}
+        if self.cfg.demo:
+            self._demo_target = None
+            self._demo_arrived = False
+            self.missionEvent.emit({"type": "cleared", "demo": True})
+
+    def _take_mission_req(self) -> Optional[Dict[str, Any]]:
+        with self._mission_lock:
+            req, self._mission_req = self._mission_req, None
+        return req
+
+    def _maybe_handle_mission(self, conn, mavutil) -> None:
+        req = self._take_mission_req()
+        if not req:
+            return
+        if time.time() - req.get("ts", 0) > 30:
+            return  # 过期请求丢弃
+        try:
+            if req["type"] == "upload":
+                self._upload_mission(conn, mavutil, req["items"])
+            else:
+                self._clear_mission(conn, mavutil)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("任务操作失败")
+            self.missionEvent.emit({"type": "error", "message": str(exc)})
+
+    def _upload_mission(self, conn, mavutil, items: List[Dict[str, Any]]) -> None:
+        log.info("开始上传航点，共 %d 个", len(items))
+        self.missionEvent.emit({"type": "uploading", "count": len(items)})
+        conn.mav.mission_count_send(conn.target_system, conn.target_component, len(items), 0)
+        deadline = time.time() + 15.0
+        while time.time() < deadline and not self._stop:
+            msg = conn.recv_match(type=["MISSION_REQUEST", "MISSION_REQUEST_INT", "MISSION_ACK"],
+                                  blocking=True, timeout=0.5)
+            if msg is None:
+                continue
+            mtype = msg.get_type()
+            if mtype in ("MISSION_REQUEST", "MISSION_REQUEST_INT"):
+                seq = msg.seq
+                if 0 <= seq < len(items):
+                    it = items[seq]
+                    conn.mav.mission_item_int_send(
+                        conn.target_system, conn.target_component,
+                        it["seq"], it["frame"], it["command"], it["current"], it["autocontinue"],
+                        it["param1"], it["param2"], it["param3"], it["param4"],
+                        it["x"], it["y"], float(it["z"]),
+                    )
+                    self.missionEvent.emit({"type": "progress", "seq": seq, "total": len(items)})
+            else:  # MISSION_ACK
+                ok = msg.type == mavutil.mavlink.MAV_MISSION_ACCEPTED
+                log.info("航点上传结果: %s (type=%s)", "成功" if ok else "失败", msg.type)
+                self.missionEvent.emit({"type": "ack", "ok": ok, "result": int(msg.type)})
+                return
+        log.warning("航点上传超时")
+        self.missionEvent.emit({"type": "error", "message": "航点上传超时（15s 无 ACK）"})
+
+    def _clear_mission(self, conn, mavutil) -> None:
+        log.info("清除航点")
+        conn.mav.mission_clear_all_send(conn.target_system, conn.target_component, 0)
+        deadline = time.time() + 8.0
+        while time.time() < deadline and not self._stop:
+            msg = conn.recv_match(type=["MISSION_ACK"], blocking=True, timeout=0.5)
+            if msg is not None:
+                self.missionEvent.emit({"type": "cleared", "result": int(msg.type)})
+                return
+        self.missionEvent.emit({"type": "cleared", "result": -1})
 
     def _emit(self, force: bool = False) -> None:
         now = time.time()
@@ -72,27 +161,55 @@ class MavlinkWorker(QThread):
     # 演示模式
     # ------------------------------------------------------------------
     def _run_demo(self) -> None:
+        """演示模式：无目标点时绕圈；上传任务后按设定速度飞向目标点并在 1m 内悬停。"""
         home_lat, home_lon = 30.5728, 104.0668
         t0 = time.time()
-        log.info("MAVLink 演示模式启动（合成遥测）")
+        pos_lat, pos_lon = home_lat, home_lon
+        log.info("MAVLink 演示模式启动（合成遥测，支持任务飞行）")
         emitted = False
         while not self._stop:
-            t = time.time() - t0
-            angle = 2 * math.pi * (t / 60.0)  # 60s 一圈
-            radius = 30.0
-            lat, lon = geo.offset_latlon(home_lat, home_lon,
-                                         north_m=radius * math.sin(angle),
-                                         east_m=radius * math.cos(angle))
+            now = time.time()
+            t = now - t0
+            tgt = self._demo_target
+            if tgt:
+                speed = float(tgt.get("speed", 3.0))
+                step = speed * 0.1
+                dist = geo.haversine_m(pos_lat, pos_lon, tgt["lat"], tgt["lon"])
+                if dist <= max(1.0, step):
+                    pos_lat, pos_lon = tgt["lat"], tgt["lon"]
+                    if not self._demo_arrived:
+                        self._demo_arrived = True
+                        self.missionEvent.emit({"type": "arrived", "lat": pos_lat, "lon": pos_lon})
+                else:
+                    brg = geo.bearing_deg(pos_lat, pos_lon, tgt["lat"], tgt["lon"])
+                    pos_lat, pos_lon = geo.offset_latlon(
+                        pos_lat, pos_lon,
+                        north_m=step * math.cos(math.radians(brg)),
+                        east_m=step * math.sin(math.radians(brg)),
+                    )
+                yaw = geo.bearing_deg(pos_lat, pos_lon, tgt["lat"], tgt["lon"])
+                alt = float(tgt.get("alt_rel", 5.0))
+                mode = "AUTO.MISSION"
+            else:
+                angle = 2 * math.pi * (t / 60.0)  # 60s 一圈
+                radius = 30.0
+                pos_lat, pos_lon = geo.offset_latlon(
+                    home_lat, home_lon,
+                    north_m=radius * math.sin(angle),
+                    east_m=radius * math.cos(angle),
+                )
+                yaw = (math.degrees(angle) + 90.0) % 360.0
+                alt = 5.0 + 0.5 * math.sin(t / 5.0)
+                mode = "AUTO.MISSION" if t > 2.0 else "POSITION"
             self._state.update({
-                "connected": True, "lat": lat, "lon": lon,
-                "alt_rel": 5.0 + 0.5 * math.sin(t / 5.0), "alt_msl": 505.0,
-                "groundspeed": 2.0, "roll": 0.0, "pitch": 0.0,
-                "yaw": (math.degrees(angle) + 90.0) % 360.0,
+                "connected": True, "lat": pos_lat, "lon": pos_lon,
+                "alt_rel": alt, "alt_msl": 500.0 + alt,
+                "groundspeed": 3.0 if tgt else 2.0, "roll": 0.0, "pitch": 0.0,
+                "yaw": float(yaw),
                 "battery_voltage": max(21.0, 25.2 - t * 0.01),
                 "battery_pct": max(0, int(100 - t * 0.1)),
-                "satellites": 12, "fix_type": 3, "mode": "AUTO.MISSION", "armed": t > 2.0,
+                "satellites": 12, "fix_type": 3, "mode": mode, "armed": t > 2.0,
             })
-            now = time.time()
             if not emitted:
                 emitted = True
                 self.linkChanged.emit(True)
@@ -124,6 +241,7 @@ class MavlinkWorker(QThread):
         was_link = False
         try:
             while not self._stop:
+                self._maybe_handle_mission(conn, mavutil)
                 if last_stream_req == 0.0 or time.time() - last_stream_req > 5.0:
                     self._request_streams(conn, mavutil)
                     last_stream_req = time.time()

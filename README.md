@@ -12,8 +12,9 @@
 | 阶段 | 状态 | 说明 |
 | --- | --- | --- |
 | PRD v1.0 | ✅ 定稿 | 需求、约束、里程碑、验收用例、风险表 |
-| **P1 视频 + 遥测** | ✅ **代码已完成，演示模式自测通过** | 待真机按 V1~V6 清单验证 AC-1~AC-4 |
-| P2 GPS 设点飞行 | ⬜ 未开始 | 地图 + 检查清单 + MAVLink 航点上传 |
+| **P1 视频 + 遥测** | ✅ 代码完成，演示模式自测通过 | 待真机验证 AC-1~AC-4 |
+| **P2 GPS 设点飞行** | ✅ 主体完成（瓦片地图待 P2.1） | 校验/上传/到达/清单/告警/API 全部可用，演示模式端到端自测通过 |
+| P2.1 瓦片地图 | ⬜ 未开始 | WGS84 瓦片 + 离线缓存 |
 | P3 Prometheus 协议 | ⬜ 未开始 | 协议已逆向完成，见 [docs/PROTOCOL.md](docs/PROTOCOL.md) |
 
 ## 快速开始
@@ -26,15 +27,30 @@ py -m venv .venv --system-site-packages
 # 演示模式（无飞机、无 RTSP 也能看界面）
 .\run.bat --demo
 
+# 演示"设点飞行"全流程（自动下发 72m 目标并模拟飞到点）
+.\run.bat --demo --demo-mission
+
 # 真实模式（RTSP + MAVLink UDP 1120）
 .\run.bat
 
-# 单测 / 无界面自测
+# 单测 / 无界面自测（P1+P2 全链路）
 .venv\Scripts\python.exe -m pytest
-.venv\Scripts\python.exe -m app.main --demo --selftest 10 --port 8765
+.venv\Scripts\python.exe -m app.main --demo --selftest 20 --port 8765
 ```
 
-界面预览（演示模式）：[docs/images/p1-demo-ui.png](docs/images/p1-demo-ui.png)
+界面预览：[P1 视频+遥测](docs/images/p1-demo-ui.png) ｜ [P2 设点飞行](docs/images/p2-demo-mission.png)
+
+## HTTP API（供其他项目调用）
+
+```bash
+GET  /api/v1/state                  # 全量状态快照（遥测/视频/任务/清单）
+WS   /api/v1/stream                 # 遥测推送（≥5Hz）
+POST /api/v1/checklist              # {"ok": true}
+POST /api/v1/mission                # {"lat":..,"lon":..,"alt_rel":5,"speed":3,"confirm":true}
+POST /api/v1/mission/cancel         # 清除航点（不改变飞行模式）
+POST /api/v1/video/record           # {"action":"start"|"stop"}
+POST /api/v1/snapshot               # 截图
+```
 
 ## 明确不做（见 PRD §2.2 / §5）
 

@@ -36,6 +36,7 @@ class Config:
     # ---- 安全阈值（仅告警）----
     max_distance_m: float = 300.0
     low_battery_pct: int = 25
+    arrival_radius_m: float = 3.0
     home_lat: float | None = None
     home_lon: float | None = None
 

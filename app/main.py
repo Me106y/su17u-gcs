@@ -14,6 +14,7 @@ import os
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any, Optional
@@ -55,48 +56,58 @@ def _fetch_json(url: str, timeout: float = 3.0) -> Optional[dict]:
         return None
 
 
+def _post_json(url: str, payload: dict, timeout: float = 5.0) -> tuple[int, dict]:
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method="POST",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - 本机回环
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:  # type: ignore[attr-defined]
+        try:
+            body = json.loads(exc.read().decode("utf-8"))
+        except Exception:  # noqa: BLE001
+            body = {"error": str(exc)}
+        return exc.code, body
+    except Exception as exc:  # noqa: BLE001
+        return 0, {"error": str(exc)}
+
+
 def _run_selftest(service, server, cfg: Config, seconds: float) -> int:
-    """无界面自测：等待 N 秒，检查遥测/视频/API/录制/截图。"""
+    """无界面自测（P1+P2）：遥测 → 视频 → API → 检查清单 → 下发任务 → 到达 → 录制/截图。"""
     from PyQt5.QtCore import QTimer
     from PyQt5.QtWidgets import QApplication
 
+    from app.core.mission import MissionTarget
+
     app = QApplication.instance()
-    deadline = time.time() + seconds
-    state: dict[str, Any] = {"api_ready": False, "state": None, "record": None, "snapshot": None}
+    base = f"http://{cfg.api_host}:{cfg.api_port}"
+    deadline = time.time() + max(seconds, 8.0)
 
-    def poll() -> None:
-        now = time.time()
-        if not state["api_ready"]:
-            data = _fetch_json(f"http://{cfg.api_host}:{cfg.api_port}/api/v1/health")
-            if data:
-                state["api_ready"] = True
-                log.info("API 可用: %s", data)
-        if now < deadline:
-            QTimer.singleShot(300, poll)
-            return
+    st: dict[str, Any] = {"api_ready": False, "checklist": False, "mission": None,
+                          "arrived": False, "final": None, "record": None, "snapshot": None}
+    mission_ts: list[float] = []
 
-        # 收尾验证
-        if state["api_ready"]:
-            state["state"] = _fetch_json(f"http://{cfg.api_host}:{cfg.api_port}/api/v1/state")
-        state["record"] = service.set_recording(True)
-        time.sleep(1.0)
-        state["record_stop"] = service.set_recording(False)
-        state["snapshot"] = str(service.save_snapshot() or "")
-
+    def finish() -> None:
+        state = st["final"] or {}
         snap = service.snapshot()
         v = snap["video"]
         t = snap["telemetry"]
+        m = snap.get("mission") or {}
         checks = {
             "telemetry_connected": bool(t.get("connected")),
             "telemetry_has_fix": t.get("lat") is not None,
             "video_frames_gt_0": v.get("frames", 0) > 0,
             "video_playing": v.get("state") == "playing",
-            "api_ready": state["api_ready"],
-            "record_started": bool(state["record"] and state["record"].get("recording")),
-            "snapshot_saved": bool(state["snapshot"]),
+            "api_ready": st["api_ready"],
+            "checklist_set": st["checklist"],
+            "mission_uploaded": bool(st["mission"] and st["mission"].get("ok")),
+            "mission_arrived": st["arrived"] or m.get("status") == "arrived",
+            "record_started": bool(st["record"] and st["record"].get("recording")),
+            "snapshot_saved": bool(st["snapshot"]),
         }
-        result = {"checks": checks, "snapshot": snap, "record": state["record"],
-                  "record_stop": state.get("record_stop")}
+        result = {"checks": checks, "mission": m, "state": state,
+                  "record": st["record"], "snapshot": st["snapshot"]}
         print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
         ok = all(checks.values())
         log.info("自测结果: %s", "通过" if ok else "未通过")
@@ -106,6 +117,48 @@ def _run_selftest(service, server, cfg: Config, seconds: float) -> int:
         if app:
             app._selftest_ok = ok  # type: ignore[attr-defined]
             app.quit()
+
+    def finalize() -> None:
+        st["record"] = service.set_recording(True)
+        _ = service.set_recording(False)
+        st["snapshot"] = str(service.save_snapshot() or "")
+        st["final"] = _fetch_json(f"{base}/api/v1/state")
+        finish()
+
+    def poll() -> None:
+        now = time.time()
+        snap = service.snapshot()
+        if not st["api_ready"]:
+            data = _fetch_json(f"{base}/api/v1/health")
+            if data:
+                st["api_ready"] = True
+                log.info("API 可用: %s", data)
+        # 阶段 2：检查清单 + 下发任务（需 API 与遥测就绪）
+        if st["api_ready"] and snap["telemetry"].get("connected") and st["mission"] is None:
+            code, body = _post_json(f"{base}/api/v1/checklist", {"ok": True, "items": {}})
+            if code == 200:
+                st["checklist"] = True
+                home = snap.get("home") or {}
+                if home.get("lat") is not None:
+                    from app.core import geo
+
+                    lat, lon = geo.offset_latlon(home["lat"], home["lon"], north_m=20.0, east_m=0.0)
+                    code, body = _post_json(f"{base}/api/v1/mission",
+                                            {"lat": lat, "lon": lon, "alt_rel": 5.0,
+                                             "speed": 5.0, "confirm": True})
+                    log.info("任务下发返回: %s %s", code, body)
+                    st["mission"] = {"ok": code == 200, "code": code, "body": body}
+                    mission_ts.append(now)
+        # 阶段 3：等待到达
+        if st["mission"] and st["mission"].get("ok") and not st["arrived"]:
+            m = snap.get("mission") or {}
+            if m.get("status") == "arrived" or (m.get("distance") is not None and m["distance"] < cfg.arrival_radius_m):
+                st["arrived"] = True
+                log.info("任务到达目标点")
+        if now >= deadline:
+            finalize()
+            return
+        QTimer.singleShot(300, poll)
 
     QTimer.singleShot(300, poll)
     return 0
@@ -124,7 +177,30 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--shot", type=str, default=None, metavar="PNG",
                    help="启动后抓取界面截图到指定文件并退出（配合 --demo 做验收留档）")
     p.add_argument("--shot-delay", type=float, default=5.0, help="截图前等待秒数")
+    p.add_argument("--demo-mission", action="store_true",
+                   help="演示模式下自动下发一个 72m 外目标点（用于演示/截图）")
     return p
+
+
+def _schedule_demo_mission(service) -> None:
+    """演示模式：等定位就绪后自动设置清单并下发一个 72m 外目标点。"""
+    from PyQt5.QtCore import QTimer
+
+    from app.core import geo
+    from app.core.mission import MissionTarget
+
+    def try_go() -> None:
+        snap = service.snapshot()
+        home = snap.get("home") or {}
+        if home.get("lat") is None:
+            QTimer.singleShot(500, try_go)
+            return
+        lat, lon = geo.offset_latlon(home["lat"], home["lon"], north_m=60.0, east_m=40.0)
+        service.set_checklist(True, {})
+        res = service.upload_mission(MissionTarget(lat=lat, lon=lon, alt_rel=8.0, speed=5.0))
+        log.info("演示任务下发结果: %s", res)
+
+    QTimer.singleShot(2500, try_go)
 
 
 def _capture_and_quit(window, path: str, app, server, service) -> None:
@@ -172,6 +248,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     else:
         window.show()
     service.start()
+    if args.demo_mission and cfg.demo:
+        _schedule_demo_mission(service)
 
     if args.selftest:
         _run_selftest(service, server, cfg, args.selftest)

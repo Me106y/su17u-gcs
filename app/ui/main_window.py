@@ -19,7 +19,8 @@ from PyQt5.QtWidgets import (
 
 from app.config import Config
 from app.core.service import FlightService
-from app.ui.panels import MapPlaceholder, StatusPanel
+from app.ui.mission_ui import MiniMap, MissionPanel
+from app.ui.panels import StatusPanel
 from app.ui.video_view import VideoView
 
 log = logging.getLogger(__name__)
@@ -51,23 +52,27 @@ class MainWindow(QMainWindow):
     def _build_ui(self) -> None:
         self.video = VideoView()
         self.status_panel = StatusPanel()
-        self.map_placeholder = MapPlaceholder()
+        self.minimap = MiniMap()
+        self.mission_panel = MissionPanel(self.service, self.cfg)
 
         left = QSplitter(Qt.Vertical)
         left.addWidget(self.video)
-        left.addWidget(self.map_placeholder)
-        left.setSizes([620, 200])
+        left.addWidget(self.minimap)
+        left.setSizes([520, 300])
 
         central = QSplitter(Qt.Horizontal)
         central.addWidget(left)
         central.addWidget(self.status_panel)
-        central.setSizes([1020, 340])
+        central.setSizes([1000, 360])
 
         wrapper = QWidget()
         lay = QVBoxLayout(wrapper)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(central)
+        lay.addWidget(central, 1)
+        lay.addWidget(self.mission_panel)
         self.setCentralWidget(wrapper)
+
+        self.minimap.targetClicked.connect(self.mission_panel.set_target)
 
         self.status_label = QLabel("初始化…")
         self.status_label.setFont(QFont("Consolas", 9))
@@ -94,8 +99,8 @@ class MainWindow(QMainWindow):
         tb.addAction(self.act_osd)
 
         tb.addSeparator()
-        self.act_mission = QAction("设点飞行（P2）", self)
-        self.act_mission.setEnabled(False)
+        self.act_mission = QAction("设点飞行", self)
+        self.act_mission.triggered.connect(lambda: self.mission_panel.lat.setFocus())
         tb.addAction(self.act_mission)
 
     # ------------------------------------------------------------------
@@ -123,7 +128,15 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     def _on_telemetry(self, snap: dict) -> None:
         self.status_panel.update_state(snap)
-        self.video.set_telemetry(snap.get("telemetry", {}))
+        t = snap.get("telemetry", {})
+        self.video.set_telemetry(t)
+        home = snap.get("home") or {}
+        hlat, hlon = home.get("lat"), home.get("lon")
+        home_pt = (hlat, hlon) if hlat is not None and hlon is not None else None
+        plane = (t.get("lat"), t.get("lon")) if t.get("lat") is not None else None
+        tgt = (snap.get("mission") or {}).get("target") or {}
+        target = (tgt.get("lat"), tgt.get("lon")) if tgt.get("lat") is not None else None
+        self.minimap.update_context(home_pt, plane, float(t.get("yaw") or 0.0), target)
 
     def _on_video_status(self, status: dict) -> None:
         state = status.get("state")

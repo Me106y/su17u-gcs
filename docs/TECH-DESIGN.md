@@ -227,3 +227,33 @@ pip install PyQt5==5.15.11 pymavlink fastapi "uvicorn[standard]" pyserial numpy 
 | 单元测试 | ✅ 19 passed |
 
 > 真实飞机上的 AC-1~AC-4 仍需按 `docs/RESEARCH-NOTES.md §7` 的 V1~V6 验证清单实测。
+
+## 13. P2 实现状态（2026-11-28）
+
+### 13.1 已实现
+
+| 功能 | 文件 | 说明 |
+| --- | --- | --- |
+| 目标校验 | `app/core/mission.py` | 距离≤300m、高度 1~30m、速度 1~5m/s、电量≥40%、GPS fix≥3 且卫星≥10、检查清单、距起飞点；单测覆盖全部拒绝分支 |
+| 航点构造 | `app/core/mission.py` | `MISSION_ITEM_INT` + `MAV_FRAME_GLOBAL_RELATIVE_ALT_INT` + `NAV_WAYPOINT`，lat/lon ×1e7 编码 |
+| 航点上传 | `app/link/mavlink_client.py` | MISSION_COUNT → MISSION_REQUEST_INT 循环 → MISSION_ITEM_INT → MISSION_ACK（15s 超时），清除走 MISSION_CLEAR_ALL |
+| 任务状态机 | `app/core/service.py` | idle → uploading → uploaded → flying → arrived / failed / cleared；1Hz 更新距目标距离并判定到达（3m） |
+| 检查清单 | `app/ui/mission_ui.py` | 7 项硬门禁，未全选则上传按钮禁用 |
+| 地图（第一版） | `app/ui/mission_ui.py::MiniMap` | **无瓦片相对视图**：HOME 原点、北向上、飞机航向、目标连线、比例尺、**点击地图选点**（WGS84 反算经纬度） |
+| 任务面板 | `app/ui/mission_ui.py::MissionPanel` | 经纬度/高度/速度输入、校验、上传（二次确认）、清除、检查清单 |
+| API | `app/service/api.py` | `POST /mission`（含 confirm + 错误码）、`POST /mission/cancel`、`GET/POST /checklist`、`GET /mission` |
+| 演示 | `--demo-mission` | 演示模式自动下发 72m 目标并模拟飞行到点 |
+
+### 13.2 自测结果（演示模式，20s）
+
+```powershell
+.venv\Scripts\python.exe -m app.main --demo --selftest 20 --port 8767
+```
+
+10 项检查全部通过：遥测连接 / 有效定位 / 视频有帧 / 视频播放 / API / 清单 / **航点上传(200)** / **到达目标(3.3s, 距离 0.006m)** / 录制 / 截图。界面留档：`docs/images/p2-demo-mission.png`。
+
+### 13.3 已知缺口（P2 剩余）
+
+1. **瓦片地图未做**：当前是相对位置小地图。瓦片地图需要处理 WGS84 瓦片源（天地图 key / OSM）、离线缓存、GCJ-02 禁用校验，约 2~3 天，列入 P2.1。
+2. **真机未验证**：V1（遥控器能否切 PX4 任务模式）、V4（RTSP 多客户端）仍需实测。
+3. 任务执行中「距离目标」依赖遥测到位；真机上需确认 PX4 是否回传 `MISSION_CURRENT`（当前未用，仅本地计算距离）。

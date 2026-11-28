@@ -20,6 +20,19 @@ class RecordRequest(BaseModel):
     action: str  # start | stop
 
 
+class MissionRequest(BaseModel):
+    lat: float
+    lon: float
+    alt_rel: float = 5.0
+    speed: float = 3.0
+    confirm: bool = False   # 三步确认的最后一步
+
+
+class ChecklistRequest(BaseModel):
+    ok: bool
+    items: Dict[str, bool] = {}
+
+
 def create_app(service: FlightService, cfg: Config) -> FastAPI:
     app = FastAPI(title="SU17U-GCS", version="0.1.0")
 
@@ -65,13 +78,41 @@ def create_app(service: FlightService, cfg: Config) -> FastAPI:
             raise HTTPException(503, detail={"code": "VIDEO_UNAVAILABLE", "message": "暂无可用视频帧"})
         return {"path": str(path)}
 
-    # ---- P2 占位：任务下发 ----
+    # ---- P2：设点飞行 ----
+    @app.post("/api/v1/checklist")
+    def set_checklist(req: ChecklistRequest) -> Dict[str, Any]:
+        service.set_checklist(req.ok, req.items)
+        return {"ok": True, "checklist_ok": service.checklist_ok}
+
+    @app.get("/api/v1/checklist")
+    def get_checklist() -> Dict[str, Any]:
+        return {"ok": True, "checklist_ok": service.checklist_ok}
+
     @app.post("/api/v1/mission")
-    def mission_stub() -> Dict[str, Any]:
-        raise HTTPException(
-            501,
-            detail={"code": "NOT_IMPLEMENTED_P2", "message": "GPS 设点飞行在 P2 里程碑实现（见 PRD FR-4）"},
-        )
+    def mission(req: MissionRequest) -> Dict[str, Any]:
+        from app.core.mission import MissionTarget
+
+        if not req.confirm:
+            raise HTTPException(400, detail={"code": "CONFIRM_REQUIRED",
+                                             "message": "需要 confirm=true（三步确认的最后一步）"})
+        if not service.checklist_ok:
+            raise HTTPException(409, detail={"code": "CHECKLIST_INCOMPLETE",
+                                             "message": "飞行前检查清单未全部确认"})
+        res = service.upload_mission(MissionTarget(lat=req.lat, lon=req.lon,
+                                                   alt_rel=req.alt_rel, speed=req.speed))
+        if not res.get("ok"):
+            raise HTTPException(400, detail={"code": "VALIDATION_FAILED",
+                                             "message": "目标校验未通过",
+                                             "reasons": res.get("reasons", [])})
+        return res
+
+    @app.post("/api/v1/mission/cancel")
+    def mission_cancel() -> Dict[str, Any]:
+        return service.cancel_mission()
+
+    @app.get("/api/v1/mission")
+    def mission_state() -> Dict[str, Any]:
+        return service.snapshot()["mission"]
 
     @app.websocket("/api/v1/stream")
     async def stream(ws: WebSocket) -> None:

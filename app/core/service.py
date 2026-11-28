@@ -10,6 +10,7 @@ from PyQt5.QtCore import QObject, QTimer, pyqtSignal
 
 from app.config import Config
 from app.core.flight_log import FlightLog
+from app.core.mission import MissionTarget, build_mission_items, distance_to_target, validate_target
 from app.core.state import FlightState, Telemetry
 from app.link.mavlink_client import MavlinkWorker
 from app.service.hub import Hub
@@ -29,12 +30,17 @@ class FlightService(QObject):
     alertRaised = pyqtSignal(str, str)    # level, message
     linkChanged = pyqtSignal(bool)
     videoStatusChanged = pyqtSignal(dict)
+    missionChanged = pyqtSignal(dict)
+    checklistChanged = pyqtSignal(bool)
 
     def __init__(self, cfg: Config, parent=None) -> None:
         super().__init__(parent)
         self.cfg = cfg
         cfg.ensure_dirs()
         self.state = FlightState()
+        self.checklist_ok = False
+        self.mission: Dict[str, Any] = {"status": "idle", "target": None, "distance": None,
+                                        "message": "", "task_id": 0}
         session_dir = cfg.flights_path / time.strftime("%Y%m%d_%H%M%S")
         self.session_dir = session_dir
         self.state.session_dir = str(session_dir)
@@ -55,6 +61,7 @@ class FlightService(QObject):
         self.video.statusChanged.connect(self._on_video_status)
         self.mav.telemetry.connect(self._on_telemetry)
         self.mav.linkChanged.connect(self._on_link)
+        self.mav.missionEvent.connect(self._on_mission_event)
 
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
@@ -156,14 +163,92 @@ class FlightService(QObject):
             self._alert("critical", f"距起飞点 {dist:.0f}m，超过 {self.cfg.max_distance_m:.0f}m 限制")
         if t["battery_pct"] is not None and 0 <= t["battery_pct"] < self.cfg.low_battery_pct:
             self._alert("critical", f"电量低：{t['battery_pct']}%")
+        # 任务进行中：更新距目标距离 + 到达判定
+        tgt = self.mission.get("target")
+        if tgt:
+            d = distance_to_target(MissionTarget(**tgt), snap)
+            if d is not None:
+                status = self.mission.get("status")
+                if status in ("uploaded", "flying") and d <= self.cfg.arrival_radius_m:
+                    self._set_mission(status="arrived", message="已抵达目标点（悬停）", distance=d)
+                    self._alert("info", "已抵达目标点", dedupe_s=10.0)
+                    self.flight_log.event("arrived", distance=d)
+                else:
+                    new_status = "flying" if status == "uploaded" else status
+                    self._set_mission(status=new_status, distance=d)
 
     # ------------------------------------------------------------------
     # 对外动作（UI / API 共用）
+    # ------------------------------------------------------------------
+    # ------------------------------------------------------------------
+    # 任务（P2）
+    # ------------------------------------------------------------------
+    def set_checklist(self, ok: bool, items: Optional[Dict[str, bool]] = None) -> None:
+        self.checklist_ok = bool(ok)
+        self.flight_log.event("checklist", ok=self.checklist_ok, items=items or {})
+        self.checklistChanged.emit(self.checklist_ok)
+
+    def _set_mission(self, **kwargs: Any) -> Dict[str, Any]:
+        self.mission.update(kwargs)
+        snap = dict(self.mission)
+        self.missionChanged.emit(snap)
+        self.hub.publish(self.snapshot())
+        return snap
+
+    def upload_mission(self, target: MissionTarget) -> Dict[str, Any]:
+        """校验 → 上传单航点。返回 {ok, reasons|task_id}。"""
+        snap = self.state.snapshot()
+        chk = validate_target(self.cfg, snap, target, self.checklist_ok)
+        if not chk.ok:
+            self.flight_log.event("mission_rejected", reasons=chk.reasons)
+            return {"ok": False, "reasons": chk.reasons}
+        items = build_mission_items(target)
+        self.mission["task_id"] += 1
+        self._set_mission(status="uploading", target=target.to_dict(), distance=None, message="")
+        self.flight_log.event("mission_upload", task_id=self.mission["task_id"], target=target.to_dict())
+        self.mav.request_mission_upload(items)
+        return {"ok": True, "task_id": self.mission["task_id"], "items": len(items)}
+
+    def cancel_mission(self) -> Dict[str, Any]:
+        self.mav.request_mission_clear()
+        self._set_mission(status="idle", target=None, distance=None, message="已清除航点")
+        return {"ok": True}
+
+    def _on_mission_event(self, ev: Dict[str, Any]) -> None:
+        etype = ev.get("type")
+        if etype == "uploading":
+            self._set_mission(status="uploading", message=f"上传中 0/{ev.get('count', 1)}")
+        elif etype == "progress":
+            self._set_mission(status="uploading", message=f"上传中 {ev.get('seq', 0) + 1}/{ev.get('total', 1)}")
+        elif etype == "ack":
+            if ev.get("ok"):
+                self._set_mission(status="uploaded", message="航点已上传，等待飞手切任务模式")
+                self._alert("info", "航点已上传：请由飞手切换任务模式", dedupe_s=0)
+            else:
+                self._set_mission(status="failed", message=f"上传失败（ACK={ev.get('result')}）")
+                self._alert("critical", f"航点上传失败 ACK={ev.get('result')}")
+        elif etype == "error":
+            self._set_mission(status="failed", message=ev.get("message", "上传失败"))
+            self._alert("critical", f"任务失败：{ev.get('message')}")
+        elif etype == "cleared":
+            self._set_mission(status="idle", target=None, distance=None, message="航点已清除")
+        elif etype == "arrived":
+            self._set_mission(status="arrived", message="已抵达目标点（悬停）")
+            self._alert("info", "已抵达目标点", dedupe_s=10.0)
+
     # ------------------------------------------------------------------
     def snapshot(self) -> Dict[str, Any]:
         snap = self.state.snapshot()
         snap["api"] = f"http://{self.cfg.api_host}:{self.cfg.api_port}"
         snap["recording"] = self.recorder.recording
+        snap["checklist_ok"] = self.checklist_ok
+        mission = dict(self.mission)
+        tgt = mission.get("target")
+        if tgt:
+            d = distance_to_target(MissionTarget(**tgt), snap)
+            mission["distance"] = d
+            snap["telemetry"]["distance_to_target_m"] = d
+        snap["mission"] = mission
         return snap
 
     def set_recording(self, on: bool) -> Dict[str, Any]:
