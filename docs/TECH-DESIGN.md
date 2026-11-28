@@ -173,3 +173,57 @@ pip install PyQt5==5.15.11 pymavlink fastapi "uvicorn[standard]" pyserial numpy 
 | 吊舱 RTSP 只允许单客户端 | 用单连接 tee 方案（已设计） |
 | Windows 防火墙拦截 UDP 1120 | 首次连接引导用户放行，检查清单里体现 |
 | PX4 参数 `SYS_HITL`/数据流频率不足导致遥测稀疏 | 用 `SET_MESSAGE_INTERVAL` 强制 |
+
+## 12. P1 实现状态与实测记录（2026-11-28）
+
+### 12.1 已实现模块
+
+| 模块 | 文件 | 状态 |
+| --- | --- | --- |
+| 配置 | `app/config.py` | ✅ 默认值 + `config.json` + 命令行覆盖 |
+| 地理工具 | `app/core/geo.py` | ✅ WGS84 距离/方位/ENU 换算（19 个单测） |
+| 状态源 | `app/core/state.py` | ✅ 遥测/视频/告警快照，线程安全 |
+| 视频管线 | `app/video/pipeline.py` | ✅ ffmpeg 解码 → QImage，断流指数退避重连 |
+| 录制 | `app/video/recorder.py` | ✅ `-c copy` 零转码 mp4，可优雅停止 |
+| MAVLink | `app/link/mavlink_client.py` | ✅ UDP 1120 连接/心跳/超时/遥测解析 + 演示模式 |
+| 日志 | `app/core/flight_log.py` | ✅ `telemetry.csv` + `flight.json`，每次运行独立目录 |
+| 服务 | `app/core/service.py`、`app/service/api.py`、`app/service/hub.py` | ✅ REST + WebSocket，录制/截图控制 |
+| UI | `app/ui/*.py` | ✅ 三区布局 + OSD + 状态面板 + 告警 |
+| 自测 | `app/main.py --selftest` | ✅ 7 项检查全通过，退出码 0 |
+
+### 12.2 踩坑记录（重要，改动前先看）
+
+1. **Windows 匿名管道读大块会整体挂起**：`stream.read(frame_size)` 会一直阻塞到凑满请求字节。
+   必须按 64KB 分块循环读（见 `pipeline.py::_read_exact`）。
+2. **ffmpeg 的 `-fflags nobuffer -flags low_delay` 与 `-stream_loop` 组合会把输出攒到文件 EOF**
+   （首帧延迟约 10 秒）；去掉这两个参数后首帧 0.8 秒。已在 `_cmd()` 注释中标注，勿回退。
+3. **`Popen(bufsize=frame_size)` 会创建超大管道缓冲**，改为 `bufsize=0` + 手动分块读。
+4. **offscreen 平台 Qt 找不到字体目录**：设置 `QT_QPA_FONTDIR=C:\Windows\Fonts`；
+   仅提示不影响功能（真实窗口模式无此问题）。
+5. **`python` 是 Microsoft Store 占位符**：一律用 `py` 或 `.venv\Scripts\python.exe`。
+
+### 12.3 自测与验收（AC-1 ~ AC-4）
+
+```powershell
+# 单元测试
+.venv\Scripts\python.exe -m pytest            # 19 passed
+
+# 无界面自测（演示模式，10 秒）
+.venv\Scripts\python.exe -m app.main --demo --selftest 10 --port 8765
+
+# 界面截图留档
+.venv\Scripts\python.exe -m app.main --demo --no-api --shot docs/images/p1-demo-ui.png --shot-delay 7
+```
+
+实测结果（2026-11-28，演示模式）：
+
+| 检查项 | 结果 |
+| --- | --- |
+| 遥测连接 / 有效定位 | ✅ / ✅ |
+| 视频帧数、播放状态 | ✅ 192 帧 / 26.4 fps（8 秒） |
+| HTTP API 可用 | ✅ `/api/v1/health`、`/state` |
+| 录制启动/停止 | ✅ 生成 mp4 |
+| 截图保存 | ✅ `flights/<会话>/screenshots/*.png` |
+| 单元测试 | ✅ 19 passed |
+
+> 真实飞机上的 AC-1~AC-4 仍需按 `docs/RESEARCH-NOTES.md §7` 的 V1~V6 验证清单实测。

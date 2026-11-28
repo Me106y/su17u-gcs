@@ -25,3 +25,7 @@ __pycache__/
 flights/
 cache/
 config.local.json
+
+demo/demo_source.mp4
+
+logs/

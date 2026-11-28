@@ -1,0 +1,12 @@
+{
+  "mavlink_udp_port": 1120,
+  "link_timeout_s": 2.0,
+  "rtsp_url": "rtsp://192.168.1.99:1234/test.sdp",
+  "display_width": 1280,
+  "display_height": 720,
+  "api_host": "127.0.0.1",
+  "api_port": 8000,
+  "max_distance_m": 300.0,
+  "low_battery_pct": 25,
+  "demo": false
+}

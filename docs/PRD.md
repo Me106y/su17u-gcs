@@ -145,12 +145,16 @@
 - 所有指令接口必须返回明确错误码（未连接 / 校验失败 / 未确认检查清单 / 忙）。
 
 ### FR-7 Prometheus 协议客户端（P3）
-- 通过 TCP 连接机载 `192.168.1.88:55555`，实现与 `libcommunication_x86_64.dll` 等价的编码/解码（`checksum`、`encodeMsg`/`decodeMsg` 帧格式逐字节对齐）。
-- 解析：`UAVState`、`UAVControlState`、`UAVSetup`、`Heartbeat`、`TextInfo`、`ParamSettings`。
-- 下发：`UAVCommand`（XYZ_POS 等模式）、`ModeSelection`。
+- 通道：**TCP `192.168.1.88:55555`（地→机）+ 必须监听 TCP `55556`（机→地心跳）+ UDP `8889`（机→地遥测）**。
+- 帧格式：`'a''m' + uint32 len + uint8 msg_id + int8 sender_id + JSON 文本 + uint16 CRC16/ARC`（全小端，无鉴权）。**一条 TCP 连接只承载一条消息**，发完立即 close。
+- 握手：先发 `MODESELECTION(202){mode:1,selectId:[1]}`，此前所有指令会被机载丢弃。
+- 解析：`UAVSTATE(1)`、`UAVCONTROLSTATE(9)`、`HEARTBEAT(6)`、`TEXTINFO(3)`、`PARAMSETTINGS(110)`。
+- 下发：`UAVCOMMAND(108)`（XYZ_POS 等模式）、`UAVSETUP(109)`、`MODESELECTION(202)`。
 - 触发：官方「功能脚本」（定位源切换等，等同官方地面站行为，符合 C3）。
-- 与官方地面站**不并发**（C2）。
+- **安全红线**：必须持续响应 55556 心跳；否则机载约 5 秒后判定地面失联并**自动降落**。
+- 与官方地面站**不并发**（C2：55555 控制权归第一个连接的客户端）。
 - P3 交付后，FR-1/FR-4 的 MAVLink 实现保留为「标准模式」，Prometheus 协议为「官方模式」，由用户选择。
+- 详细协议见 `docs/PROTOCOL.md`。
 
 ### FR-8 安全告警（仅提示，不接管）
 三类告警，界面大字 + 声音 + 日志：
@@ -238,6 +242,9 @@
 | R7 | 官方 GCS 与自研软件互斥，切换需人工操作 | 低 | 检查清单显式确认「官方 GCS 已断开」 |
 | R8 | 室外飞行合规（空域、场地、保险） | 高 | 仅在合规场地视距内飞行；本 PRD 不提供空域审批支持 |
 | R9 | Python 依赖安装（pymavlink/FastAPI 未装；`python` 为商店占位符，需用 `py`） | 低 | P1 第一步统一用 `py -m pip` 建虚拟环境 |
+| R10 | **P3 若未监听 TCP 55556，机载约 5 秒判定地面失联并自动降落** | 极高（炸机/丢机） | P3 实现的第一条验收：55556 心跳必须常驻；真机联调前先在仿真验证 |
+| R11 | Prometheus 协议**无鉴权无加密**，任何能连 55555 的主机都能控机 | 高 | 只在飞行专用网段使用；本机不暴露 55555/55556；P3 默认不自动连接 |
+| R12 | `GOAL(255)` 在新固件被删除、点云改走 rosbridge 9090 | 中（当前无影响） | 避障已移出 MVP；P3 前用 `git log -1` + 抓包确认固件版本 |
 
 ## 11. 附录
 

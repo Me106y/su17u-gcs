@@ -9,7 +9,32 @@
 
 ## 当前状态
 
-PRD 已定稿（v1.0），**尚未开始写代码**；下一步是 P1（视频 + 遥测，2 周）。
+| 阶段 | 状态 | 说明 |
+| --- | --- | --- |
+| PRD v1.0 | ✅ 定稿 | 需求、约束、里程碑、验收用例、风险表 |
+| **P1 视频 + 遥测** | ✅ **代码已完成，演示模式自测通过** | 待真机按 V1~V6 清单验证 AC-1~AC-4 |
+| P2 GPS 设点飞行 | ⬜ 未开始 | 地图 + 检查清单 + MAVLink 航点上传 |
+| P3 Prometheus 协议 | ⬜ 未开始 | 协议已逆向完成，见 [docs/PROTOCOL.md](docs/PROTOCOL.md) |
+
+## 快速开始
+
+```powershell
+# 首次：创建虚拟环境（复用已装的 PyQt5）
+py -m venv .venv --system-site-packages
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+
+# 演示模式（无飞机、无 RTSP 也能看界面）
+.\run.bat --demo
+
+# 真实模式（RTSP + MAVLink UDP 1120）
+.\run.bat
+
+# 单测 / 无界面自测
+.venv\Scripts\python.exe -m pytest
+.venv\Scripts\python.exe -m app.main --demo --selftest 10 --port 8765
+```
+
+界面预览（演示模式）：[docs/images/p1-demo-ui.png](docs/images/p1-demo-ui.png)
 
 ## 明确不做（见 PRD §2.2 / §5）
 
@@ -23,8 +48,9 @@ PRD 已定稿（v1.0），**尚未开始写代码**；下一步是 P1（视频 +
 | 文档 | 说明 |
 | --- | --- |
 | [docs/PRD.md](docs/PRD.md) | **产品需求文档（定稿）**：目标、约束、FR、里程碑 P1/P2/P3、验收用例、风险 |
-| [docs/TECH-DESIGN.md](docs/TECH-DESIGN.md) | 技术设计：架构、线程模型、视频管线、MAVLink 任务上传、地图、API、P1 任务拆分 |
+| [docs/TECH-DESIGN.md](docs/TECH-DESIGN.md) | 技术设计：架构、线程模型、视频管线、MAVLink 任务上传、地图、API、P1 任务拆分与踩坑记录 |
 | [docs/RESEARCH-NOTES.md](docs/RESEARCH-NOTES.md) | 调研事实备忘：硬件规格、IP/端口/RTSP、官方流程、协议符号表、待验证清单 |
+| [docs/PROTOCOL.md](docs/PROTOCOL.md) | Prometheus 私有协议说明书（P3 依据，含 55556 心跳红线） |
 
 ## 关键技术约束（不可协商）
 

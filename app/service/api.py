@@ -1,0 +1,92 @@
+"""FastAPI 服务：/state、WS /stream、视频与截图控制（FR-6）。
+
+P1 只实现只读状态 + 视频控制；任务下发属 P2，返回 501 占位。
+"""
+from __future__ import annotations
+
+import logging
+from typing import Any, Dict
+
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel
+
+from app.config import Config
+from app.core.service import FlightService
+
+log = logging.getLogger(__name__)
+
+
+class RecordRequest(BaseModel):
+    action: str  # start | stop
+
+
+def create_app(service: FlightService, cfg: Config) -> FastAPI:
+    app = FastAPI(title="SU17U-GCS", version="0.1.0")
+
+    @app.on_event("startup")
+    async def _on_startup() -> None:
+        import asyncio
+
+        service.hub.attach_loop(asyncio.get_running_loop())
+        log.info("HTTP 服务已启动: %s", service.snapshot()["api"])
+
+    @app.get("/api/v1/health")
+    def health() -> Dict[str, Any]:
+        snap = service.snapshot()
+        return {
+            "ok": True,
+            "connected": snap["telemetry"]["connected"],
+            "video_state": snap["video"]["state"],
+            "demo": cfg.demo,
+        }
+
+    @app.get("/api/v1/state")
+    def state() -> Dict[str, Any]:
+        return service.snapshot()
+
+    @app.get("/api/v1/video/status")
+    def video_status() -> Dict[str, Any]:
+        return service.state.video.to_dict()
+
+    @app.post("/api/v1/video/record")
+    def record(req: RecordRequest) -> Dict[str, Any]:
+        action = req.action.lower().strip()
+        if action not in ("start", "stop"):
+            raise HTTPException(400, detail={"code": "BAD_REQUEST", "message": "action 必须是 start 或 stop"})
+        if service.state.video.state != "playing" and action == "start":
+            # 允许在无画面时启动录制（录制独立进程），但给出提示标记
+            log.warning("视频未处于播放状态，仍尝试启动录制")
+        return service.set_recording(action == "start")
+
+    @app.post("/api/v1/snapshot")
+    def snapshot() -> Dict[str, Any]:
+        path = service.save_snapshot()
+        if path is None:
+            raise HTTPException(503, detail={"code": "VIDEO_UNAVAILABLE", "message": "暂无可用视频帧"})
+        return {"path": str(path)}
+
+    # ---- P2 占位：任务下发 ----
+    @app.post("/api/v1/mission")
+    def mission_stub() -> Dict[str, Any]:
+        raise HTTPException(
+            501,
+            detail={"code": "NOT_IMPLEMENTED_P2", "message": "GPS 设点飞行在 P2 里程碑实现（见 PRD FR-4）"},
+        )
+
+    @app.websocket("/api/v1/stream")
+    async def stream(ws: WebSocket) -> None:
+        await ws.accept()
+        q = await service.hub.register()
+        try:
+            await ws.send_json(service.snapshot())
+            while True:
+                payload = await q.get()
+                await ws.send_json(payload)
+        except WebSocketDisconnect:
+            pass
+        except Exception:  # noqa: BLE001
+            log.debug("WS 连接异常关闭", exc_info=True)
+        finally:
+            service.hub.unregister(q)
+
+    return app

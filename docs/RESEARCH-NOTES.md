@@ -108,6 +108,8 @@ https://docs.amovlab.com/su17u-v2-wiki/src/<目录>/<页面>.md  # 任意页面
 
 ## 5. 私有协议初步结论（P3 基础）
 
+> ⚠️ 本节为第一版从 DLL 符号推断的初步结论。**完整定论见文末 §8（已用源码 + 反汇编 + git 历史三重取证，取代本节细节）**。
+
 从本机官方地面站 `C:\PromeTools\PrometheusGroundStation-Pro\libcommunication_x86_64.dll` 提取的导出符号（MSVC mangled）：
 
 ```
@@ -165,3 +167,15 @@ class Communication:
 | V4 | 吊舱 RTSP 是否支持多客户端同时拉流 | 两路 ffplay 同时拉 | 播放+录制能否用两条连接 |
 | V5 | 地面站 55555 的 TCP 抓包（用官方 GCS 连一次） | Wireshark 过滤 `tcp.port==55555` | 协议对拍的真值来源 |
 | V6 | 吊舱 RTSP 实际码率/关键帧间隔 | `ffprobe` | 录制/延迟参数 |
+
+## 8. 协议定论（2026-11-28 二次研究，取代 §5 的推断）
+
+完整版见 `docs/PROTOCOL.md`（含消息表、帧格式、控制语义、安全要求、抓包方案）。
+参考实现已复制到 `tools/prom_protocol.py`、`tools/prom_client.py`（P3 移植进 `app/link/`）。
+
+要点：
+- 帧 = `'a''m' | uint32 len | uint8 msg_id | int8 sender_id | JSON 文本 | uint16 CRC16/ARC`（全小端，无鉴权）。
+- 端口 = TCP 55555（地→机）+ **TCP 55556（机→地，地面必须 listen）** + UDP 8889（遥测 10Hz）；8890 点云已删除。
+- **一条 TCP 连接只承载一条消息**，发完立即 close；先发 MODESELECTION(202){mode:1} 握手。
+- **不监听 55556 → 机载约 5 秒后判定失联自动降落**（P3 最高优先级风险）。
+- 2D Nav Goal(255) 在新固件里已被删除，新版走机载 rosbridge 9090。

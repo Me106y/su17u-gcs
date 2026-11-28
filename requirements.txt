@@ -1,0 +1,11 @@
+# P1 依赖（Windows / Python 3.12）
+# PyQt5 若已全局安装，可用 --system-site-packages 复用；否则取消下面注释。
+PyQt5==5.15.11
+pymavlink>=2.4.41
+fastapi>=0.110
+uvicorn[standard]>=0.29
+numpy>=1.26
+pytest>=8.0
+
+# 系统依赖（不通过 pip 安装）
+# - ffmpeg：必须已在 PATH 中（ffmpeg -version 可验证）

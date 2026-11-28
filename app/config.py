@@ -1,0 +1,74 @@
+"""配置：默认值 + config.json 覆盖 + 命令行覆盖。"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field, asdict
+from pathlib import Path
+from typing import Any, Dict
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+@dataclass
+class Config:
+    # ---- 链路 ----
+    mavlink_udp_port: int = 1120
+    link_timeout_s: float = 2.0
+    heartbeat_hz: float = 1.0
+    telemetry_log_hz: float = 10.0
+
+    # ---- 视频 ----
+    rtsp_url: str = "rtsp://192.168.1.99:1234/test.sdp"
+    display_width: int = 1280
+    display_height: int = 720
+    display_fps: int = 25
+    video_restart_backoff_s: list = field(default_factory=lambda: [1, 2, 4, 8])
+
+    # ---- 服务 ----
+    api_host: str = "127.0.0.1"
+    api_port: int = 8000
+    ws_push_hz: float = 5.0
+
+    # ---- 数据 ----
+    flights_dir: str = "flights"
+    log_keep_days: int = 30
+
+    # ---- 安全阈值（仅告警）----
+    max_distance_m: float = 300.0
+    low_battery_pct: int = 25
+    home_lat: float | None = None
+    home_lon: float | None = None
+
+    # ---- 运行模式 ----
+    demo: bool = False
+
+    # ------------------------------------------------------------------
+    @property
+    def flights_path(self) -> Path:
+        p = Path(self.flights_dir)
+        return p if p.is_absolute() else PROJECT_ROOT / p
+
+    def ensure_dirs(self) -> None:
+        self.flights_path.mkdir(parents=True, exist_ok=True)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+def _merge(dc: Any, data: Dict[str, Any]) -> None:
+    """把 dict 中的已知字段写入 dataclass 实例（未知字段忽略并提示）。"""
+    known = {f.name for f in dc.__dataclass_fields__.values()}  # type: ignore[attr-defined]
+    for k, v in data.items():
+        if k in known:
+            setattr(dc, k, v)
+
+
+def load_config(path: str | Path | None = None, overrides: Dict[str, Any] | None = None) -> Config:
+    cfg = Config()
+    p = Path(path) if path else (PROJECT_ROOT / "config.json")
+    if p.exists():
+        with p.open("r", encoding="utf-8") as f:
+            _merge(cfg, json.load(f))
+    if overrides:
+        _merge(cfg, {k: v for k, v in overrides.items() if v is not None})
+    return cfg
