@@ -87,6 +87,7 @@ def create_app(service: FlightService, cfg: Config) -> FastAPI:
             {"name": "状态", "description": "遥测与链路快照"},
             {"name": "任务", "description": "设点飞行与检查清单"},
             {"name": "官方协议", "description": "Prometheus 协议参数/定位源/脚本"},
+            {"name": "遥测", "description": "只读查询：电量 / 位置 / 高度"},
         ],
     )
 
@@ -109,6 +110,27 @@ def create_app(service: FlightService, cfg: Config) -> FastAPI:
     @app.get("/api/v1/state")
     def state() -> Dict[str, Any]:
         return service.snapshot()
+
+    @app.get("/api/v1/telemetry/battery", tags=["遥测"], summary="获取电量")
+    def telemetry_battery() -> Dict[str, Any]:
+        """返回电量百分比、电压、是否低电（飞机未上电/未连接时字段为 null）。"""
+        from app.service.telemetry_api import battery_payload
+
+        return battery_payload(service.snapshot(), cfg.low_battery_pct)
+
+    @app.get("/api/v1/telemetry/position", tags=["遥测"], summary="获取位置")
+    def telemetry_position() -> Dict[str, Any]:
+        """返回经纬度、定位源、GPS 卫星数/fix（未连接时字段为 null）。"""
+        from app.service.telemetry_api import position_payload
+
+        return position_payload(service.snapshot())
+
+    @app.get("/api/v1/telemetry/altitude", tags=["遥测"], summary="获取高度")
+    def telemetry_altitude() -> Dict[str, Any]:
+        """返回相对起飞点高度（m）与海拔（m）。"""
+        from app.service.telemetry_api import altitude_payload
+
+        return altitude_payload(service.snapshot())
 
     @app.get("/api/v1/video/url/{suffix:path}", tags=["视频"],
              response_class=PlainTextResponse,

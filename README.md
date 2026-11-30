@@ -187,6 +187,16 @@ curl "http://127.0.0.1:8000/api/v1/video/url/live/stream1.sdp"
 # -> rtsp://192.168.1.99:1234/live/stream1.sdp
 ```
 
+### 遥测只读接口（Swagger「遥测」分组）
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/v1/telemetry/battery` | 电量：`battery_pct` / `battery_voltage` / `low_battery` |
+| GET | `/api/v1/telemetry/position` | 位置：`lat` / `lon` / `location_source` / `gps{satellites,fix_type,ready}` |
+| GET | `/api/v1/telemetry/altitude` | 高度：`alt_rel_m`（相对起飞点）/ `alt_msl_m`（海拔） |
+
+飞机未上电或未连接时仍返回 200，相关字段为 `null`，并带 `note` 说明（不会伪造数据）。
+
 未发现无人机（没插网线/吊舱没上电）时返回 **HTTP 503**，并提示检查网线/图传或配置 `drone_ip`。
 Swagger 里视频分组只保留这一个接口；其余视频控制（视频源设置、录制、截图）仍保留在
 `/api/v1/video/source`、`/record`、`/snapshot`，但不占用 Swagger 版面。
