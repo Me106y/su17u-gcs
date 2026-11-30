@@ -31,6 +31,9 @@ class Config:
 
     # ---- 视频 ----
     rtsp_url: str = "rtsp://192.168.1.99:1234/test.sdp"
+    # 视频流目标：留空 = 按本机网段自动发现无人机/吊舱 IP；填 IP = 强制指定（现场部署）
+    drone_ip: str = ""
+    rtsp_port: int = 1234
     display_width: int = 1280
     display_height: int = 720
     display_fps: int = 25

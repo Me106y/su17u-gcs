@@ -9,6 +9,8 @@ from typing import Any, Dict, Optional
 
 from PyQt5.QtCore import QObject, QTimer, pyqtSignal
 
+import threading
+
 from app.config import Config
 from app.core.flight_log import FlightLog
 from app.core.mission import (MissionTarget, build_mission_items, distance_to_target, estimate_eta_s,
@@ -186,6 +188,34 @@ class FlightService(QObject):
             return shutil.disk_usage(self.session_dir).free
         except OSError:
             return -1
+
+    def _autodiscover_video(self) -> None:
+        """按本机网段自动发现无人机 RTSP 地址；发现后更新配置供视频管线重连使用。"""
+        try:
+            from urllib.parse import urlsplit, urlunsplit
+
+            from app.core.drone_discovery import RTSP_CANDIDATE_PORTS, discover_rtsp_host, tcp_open
+
+            parts = urlsplit(self.cfg.rtsp_url)
+            host = parts.hostname or ""
+            port = parts.port or self.cfg.rtsp_port
+            if host and tcp_open(host, port, timeout=0.5):
+                return  # 当前地址可用，不折腾
+            ports = [self.cfg.rtsp_port]
+            ports += [p for p in RTSP_CANDIDATE_PORTS if p not in ports]
+            found = discover_rtsp_host(self.cfg.drone_ip, ports=ports)
+            if not found:
+                self._alert("warn", "未自动发现无人机视频流（请检查网线/图传，或在配置中填 drone_ip）",
+                            dedupe_s=0)
+                return
+            ip, found_port = found
+            new_url = urlunsplit(("rtsp", f"{ip}:{found_port}", parts.path or "/test.sdp", "", ""))
+            if new_url != self.cfg.rtsp_url:
+                self.cfg.rtsp_url = new_url
+                self.flight_log.event("video_autodiscover", url=new_url)
+                self._alert("info", f"自动发现无人机视频源: {new_url}", dedupe_s=0)
+        except Exception:  # noqa: BLE001
+            log.debug("视频源自动发现失败", exc_info=True)
 
     def start(self) -> None:
         log.info("会话目录: %s", self.session_dir)

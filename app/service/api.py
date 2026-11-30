@@ -13,8 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.config import Config
 from app.core.service import FlightService
-from app.core.video_url import (DEFAULT_DRONE, DEFAULT_PORT, DEFAULT_SUFFIX,
-                                VideoUrlError, build_rtsp_url, describe_presets)
+from app.core.video_url import VideoUrlError, build_rtsp_url, resolve_drone
 
 log = logging.getLogger(__name__)
 
@@ -26,16 +25,6 @@ class RecordRequest(BaseModel):
 class VideoSourceRequest(BaseModel):
     url: str = Field(..., examples=["rtsp://192.168.1.99:1234/test.sdp"],
                      description="完整 RTSP 地址（二选一接口）")
-
-
-class VideoStreamRequest(BaseModel):
-    """按「无人机 + 视频流后缀」拼 RTSP 地址并切换。"""
-    drone: str = Field(DEFAULT_DRONE, description="无人机：IPv4 或别名（gimbal/aircraft/lq）",
-                       examples=["gimbal", "192.168.1.99", "aircraft"])
-    suffix: str = Field(DEFAULT_SUFFIX, description="视频流后缀，带不带前导斜杠均可",
-                        examples=["/test.sdp", "test.sdp", "/stream1.sdp"])
-    port: int = Field(DEFAULT_PORT, ge=1, le=65535, description="RTSP 端口", examples=[1234])
-    apply: bool = Field(True, description="true=立即切换视频源；false=只拼地址返回预览")
 
 
 class MissionRequest(BaseModel):
@@ -78,13 +67,13 @@ def create_app(service: FlightService, cfg: Config) -> FastAPI:
         version="0.2.0",
         description=(
             "SU17U 无人机地面站 HTTP/WebSocket 接口。\n\n"
-            "**常用测试**：\n"
-            "- `GET /api/v1/state`：遥测/视频/任务快照\n"
-            "- `POST /api/v1/video/stream`：指定**无人机**和**视频流后缀**，自动拼 "
-            "`rtsp://<drone>:<port><suffix>` 并切换视频源\n"
-            "- `GET /api/v1/video/url`：只拼地址、不切换（先预览）\n"
-            "- `GET /api/v1/video/presets`：可用无人机别名与默认值\n"
-            "- `POST /api/v1/mission`：设点飞行（需先检查清单 + confirm）\n\n"
+            "**视频接口只有一个**：\n"
+            "- `GET /api/v1/video/url/{suffix}`：指定视频流后缀，返回**纯文本 RTSP 地址**，"
+            "如 `GET /api/v1/video/url/test.sdp` → `rtsp://192.168.1.99:1234/test.sdp`。\n"
+            "  无人机 IP **自动发现**（扫描本机以太网网段中开启 RTSP 端口的主机），"
+            "部署到任意现场都可用；也可在 config.json 写 drone_ip 固定，"
+            "或请求时加 ?drone=192.168.1.99 覆盖。\n\n"
+            "其他：`GET /api/v1/state`（遥测快照）、`POST /api/v1/mission`（设点飞行，需检查清单+confirm）。\n"
             "交互式文档：本页（Swagger UI）；备用文档 `/redoc`；OpenAPI JSON `/openapi.json`。"
         ),
         openapi_tags=[
@@ -115,90 +104,59 @@ def create_app(service: FlightService, cfg: Config) -> FastAPI:
     def state() -> Dict[str, Any]:
         return service.snapshot()
 
-    @app.get("/api/v1/video/presets", tags=["视频"], summary="无人机别名与视频源默认值")
-    def video_presets() -> Dict[str, Any]:
-        return {"ok": True, **describe_presets()}
-
-    @app.get("/api/v1/video/url", tags=["视频"], summary="按无人机+后缀拼 RTSP 地址（不切换）")
-    def video_url(
-        drone: str = Query(DEFAULT_DRONE, description="无人机 IPv4 或别名（gimbal/aircraft/lq）"),
-        suffix: str = Query(DEFAULT_SUFFIX, description="视频流后缀，如 /test.sdp"),
-        port: int = Query(DEFAULT_PORT, ge=1, le=65535, description="RTSP 端口"),
-    ) -> Dict[str, Any]:
-        try:
-            url = build_rtsp_url(drone, suffix, port)
-        except VideoUrlError as exc:
-            raise HTTPException(400, detail={"code": "BAD_REQUEST", "message": str(exc)})
-        return {"ok": True, "drone": drone, "suffix": suffix, "port": port, "url": url}
-
-    @app.get("/api/v1/video/rtsp/{drone}/{suffix:path}", tags=["视频"],
-             summary="直接返回 RTSP 地址（纯文本，无 query 编码）",
+    @app.get("/api/v1/video/url/{suffix:path}", tags=["视频"],
              response_class=PlainTextResponse,
+             summary="获取视频流 RTSP 地址（无人机 IP 自动发现）",
              responses={200: {"content": {"text/plain": {
-                 "example": "rtsp://192.168.1.99:1234/test.sdp"}}}})
-    def video_rtsp_text(drone: str,
-                        suffix: str,
-                        port: int = Query(DEFAULT_PORT, ge=1, le=65535)) -> PlainTextResponse:
-        """示例：`GET /api/v1/video/rtsp/gimbal/test.sdp` → 纯文本 `rtsp://192.168.1.99:1234/test.sdp`"""
+                 "example": "rtsp://192.168.1.99:1234/test.sdp"}}},
+                 503: {"description": "未发现无人机 RTSP 服务"}})
+    def video_url(suffix: str,
+                  drone: str = Query("auto", description="auto=自动发现无人机 IP；也可填 IP 强制指定"),
+                  port: int = Query(0, ge=0, le=65535,
+                                    description="0=自动（配置/发现），否则强制端口")) -> PlainTextResponse:
+        """**唯一视频接口**：指定后缀（+可选无人机），返回纯文本 RTSP 地址。
+
+        - `GET /api/v1/video/url/test.sdp` → `rtsp://<自动发现的IP>:1234/test.sdp`
+        - 无人机 IP 默认自动配置：扫描本机网段里开启 RTSP 端口的主机；
+          部署时若固定 IP，可在 `config.json` 写 `"drone_ip": "192.168.1.99"`。
+        """
+        from app.core.drone_discovery import RTSP_CANDIDATE_PORTS, discover_rtsp_host
+
+        use_port = port
         try:
-            url = build_rtsp_url(drone, suffix, port)
+            if drone and drone.strip().lower() != "auto":
+                ip = resolve_drone(drone)
+            else:
+                ports = [cfg.rtsp_port] + [p for p in RTSP_CANDIDATE_PORTS if p != cfg.rtsp_port]
+                found = discover_rtsp_host(cfg.drone_ip, ports=ports)
+                if not found:
+                    raise HTTPException(503, detail={
+                        "code": "DRONE_NOT_FOUND",
+                        "message": "未发现无人机 RTSP 服务：请检查网线/图传连接，"
+                                   "或在 config.json 中指定 drone_ip"})
+                ip, found_port = found
+                use_port = use_port or found_port
+            url = build_rtsp_url(ip, suffix, use_port or cfg.rtsp_port)
         except VideoUrlError as exc:
             raise HTTPException(400, detail={"code": "BAD_REQUEST", "message": str(exc)})
         return PlainTextResponse(url)
 
-    @app.post("/api/v1/video/rtsp/{drone}/{suffix:path}", tags=["视频"],
-              summary="按路径参数拼 RTSP 并切换（纯文本返回最终地址）",
-              response_class=PlainTextResponse)
-    def video_rtsp_apply(drone: str,
-                         suffix: str,
-                         port: int = Query(DEFAULT_PORT, ge=1, le=65535),
-                         apply: bool = Query(True, description="true=立即切换视频源")) -> PlainTextResponse:
-        """示例：`POST /api/v1/video/rtsp/gimbal/test.sdp` → 切换并返回 `rtsp://192.168.1.99:1234/test.sdp`"""
-        try:
-            url = build_rtsp_url(drone, suffix, port)
-        except VideoUrlError as exc:
-            raise HTTPException(400, detail={"code": "BAD_REQUEST", "message": str(exc)})
-        if apply:
-            res = service.set_rtsp_url(url)
-            if not res.get("ok"):
-                raise HTTPException(400, detail={"code": "BAD_REQUEST",
-                                                 "message": res.get("reason", "")})
-        return PlainTextResponse(url)
-
-    @app.post("/api/v1/video/stream", tags=["视频"],
-              summary="指定无人机+视频流后缀并切换视频源")
-    def video_stream(req: VideoStreamRequest) -> Dict[str, Any]:
-        try:
-            url = build_rtsp_url(req.drone, req.suffix, req.port)
-        except VideoUrlError as exc:
-            raise HTTPException(400, detail={"code": "BAD_REQUEST", "message": str(exc)})
-        result: Dict[str, Any] = {"ok": True, "url": url, "applied": False}
-        if req.apply:
-            res = service.set_rtsp_url(url)
-            if not res.get("ok"):
-                raise HTTPException(400, detail={"code": "BAD_REQUEST",
-                                                 "message": res.get("reason", "")})
-            result["applied"] = True
-            result["unchanged"] = bool(res.get("unchanged"))
-        result["video"] = service.video_info()
-        return result
-
-    @app.get("/api/v1/video/source", tags=["视频"], summary="当前视频源与状态")
+    @app.get("/api/v1/video/source", tags=["视频"], summary="当前视频源与状态", include_in_schema=False)
     def video_source() -> Dict[str, Any]:
         return {"ok": True, **service.video_info()}
 
-    @app.post("/api/v1/video/source", tags=["视频"], summary="直接设置完整 RTSP 地址")
+    @app.post("/api/v1/video/source", tags=["视频"], summary="直接设置完整 RTSP 地址", include_in_schema=False)
     def set_video_source(req: VideoSourceRequest) -> Dict[str, Any]:
         res = service.set_rtsp_url(req.url)
         if not res.get("ok"):
             raise HTTPException(400, detail={"code": "BAD_REQUEST", "message": res.get("reason", "")})
         return res
 
-    @app.get("/api/v1/video/status", tags=["视频"], summary="视频管线状态")
+    @app.get("/api/v1/video/status", tags=["视频"], summary="视频管线状态", include_in_schema=False)
     def video_status() -> Dict[str, Any]:
         return service.state.video.to_dict()
 
-    @app.post("/api/v1/video/record", tags=["视频"], summary="开始/停止录制")
+    @app.post("/api/v1/video/record", tags=["视频"], summary="开始/停止录制", include_in_schema=False)
     def record(req: RecordRequest) -> Dict[str, Any]:
         action = req.action.lower().strip()
         if action not in ("start", "stop"):
@@ -208,7 +166,7 @@ def create_app(service: FlightService, cfg: Config) -> FastAPI:
             log.warning("视频未处于播放状态，仍尝试启动录制")
         return service.set_recording(action == "start")
 
-    @app.post("/api/v1/snapshot", tags=["视频"], summary="保存当前帧截图")
+    @app.post("/api/v1/snapshot", tags=["视频"], summary="保存当前帧截图", include_in_schema=False)
     def snapshot() -> Dict[str, Any]:
         path = service.save_snapshot()
         if path is None:

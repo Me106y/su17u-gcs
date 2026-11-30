@@ -126,62 +126,36 @@ py -m venv .venv --system-site-packages
 
 ## HTTP API（Swagger UI）
 
-地面站启动后，浏览器打开 **<http://127.0.0.1:8000/docs>** 即可在 Swagger UI 里直接点
-"Try it out" 测试所有接口；备用文档 `/redoc`，OpenAPI JSON `/openapi.json`。
-界面工具栏也有 **「API 文档」** 按钮可一键打开。
+地面站启动后，浏览器打开 **<http://127.0.0.1:8000/docs>** 即可测试；界面工具栏也有
+**「API 文档」** 按钮。备用文档 `/redoc`，OpenAPI JSON `/openapi.json`。
 
-### 指定无人机 + 视频流后缀（本次新增）
+### 唯一视频接口：获取视频流 URL
 
 ```http
-POST /api/v1/video/stream
-Content-Type: application/json
-
-{
-  "drone": "gimbal",          // 无人机：IPv4 或别名 gimbal/aircraft/lq
-  "suffix": "/test.sdp",      // 视频流后缀，带不带前导斜杠均可
-  "port": 1234,               // RTSP 端口
-  "apply": true               // true=立即切换；false=只拼地址预览
-}
+GET /api/v1/video/url/{suffix}
 ```
 
-返回：
+- 返回：**纯文本** `rtsp://<无人机IP>:<端口>/<后缀>`
+- 无人机 IP **自动配置**：自动扫描本机**以太网**网段中开启 RTSP 端口（1234/554）的主机，
+  不写死 IP，换一个现场部署也能用（自动跳过 Tailscale/VMware/Docker 等虚拟网卡）
+- 可覆盖：
+  - 请求参数 `?drone=192.168.1.99` 临时指定 IP
+  - `config.json` 里 `"drone_ip": "192.168.1.99"` 固定（现场长期部署推荐）
+  - `"rtsp_port": 1234` 指定默认端口
 
-```json
-{"ok": true, "url": "rtsp://192.168.1.99:1234/test.sdp",
- "applied": true, "unchanged": false,
- "video": {"url": "...", "state": "playing", "fps": 25.0, "frames": 123}}
-```
-
-相关接口：
-
-| 方法 | 路径 | 说明 |
-| --- | --- | --- |
-| GET | `/api/v1/video/presets` | 可用无人机别名、默认端口/后缀/示例地址 |
-| GET | `/api/v1/video/url?drone=gimbal&suffix=test.sdp&port=1234` | 只拼地址（不切换，先预览） |
-| POST | `/api/v1/video/stream` | 按 drone + suffix 拼地址并切换视频源 |
-| GET | `/api/v1/video/rtsp/{drone}/{suffix}` | **纯文本直接返回 RTSP 地址**：`/api/v1/video/rtsp/gimbal/test.sdp` → `rtsp://192.168.1.99:1234/test.sdp` |
-| POST | `/api/v1/video/rtsp/{drone}/{suffix}?apply=true` | 同上，但会切换视频源 |
-| GET | `/api/v1/video/source` | 当前视频源与状态 |
-| POST | `/api/v1/video/source` | 直接给完整 RTSP 地址 |
-| POST | `/api/v1/video/record` | `{"action": "start"|"stop"}` |
-| POST | `/api/v1/snapshot` | 保存当前帧截图 |
-
-命令行示例：
+示例：
 
 ```bash
-curl "http://127.0.0.1:8000/api/v1/video/url?drone=gimbal&suffix=test.sdp"
-curl -X POST "http://127.0.0.1:8000/api/v1/video/stream" -H "Content-Type: application/json"      -d '{"drone":"gimbal","suffix":"/test.sdp","port":1234,"apply":true}'
-```
-
-如果希望**返回内容本身就是** `rtsp://...` 纯文本（不走 JSON、也没有 query 里的 `%2F` 编码）：
-
-```bash
-curl "http://127.0.0.1:8000/api/v1/video/rtsp/gimbal/test.sdp"
+curl "http://127.0.0.1:8000/api/v1/video/url/test.sdp"
 # -> rtsp://192.168.1.99:1234/test.sdp
 
-curl -X POST "http://127.0.0.1:8000/api/v1/video/rtsp/gimbal/test.sdp"   # 同时切换视频源
-# -> rtsp://192.168.1.99:1234/test.sdp
+curl "http://127.0.0.1:8000/api/v1/video/url/live/stream1.sdp"
+# -> rtsp://192.168.1.99:1234/live/stream1.sdp
 ```
+
+未发现无人机（没插网线/吊舱没上电）时返回 **HTTP 503**，并提示检查网线/图传或配置 `drone_ip`。
+Swagger 里视频分组只保留这一个接口；其余视频控制（视频源设置、录制、截图）仍保留在
+`/api/v1/video/source`、`/record`、`/snapshot`，但不占用 Swagger 版面。
 
 ## 视频源（在界面里直接看/改）
 
