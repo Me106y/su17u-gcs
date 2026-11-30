@@ -149,3 +149,20 @@ def test_location_source_enum():
     assert proto.LOCATION_SOURCE_IDS["GPS"] == 4
     assert proto.LOCATION_SOURCE_IDS["MID360"] == 10
     assert proto.LOCATION_SOURCE_IDS["BSA_SLAM"] == 11
+
+
+def test_gimbal_control_payload():
+    home = proto.p_gimbal_home()
+    assert home["rpyMode"] == 2 and home["Id"] == 1
+    hold = proto.p_gimbal_angle(pitch=0)
+    assert hold["rpyMode"] == 1
+    assert hold["roll"] == hold["pitch"] == hold["yaw"] == 2   # angleCtl
+    assert hold["pValue"] == 0.0
+
+
+def test_parse_gimbal_state():
+    st = proto.parse_gimbal_state({"Id": 1, "mode": 5, "isRecording": False, "zoomVal": 1.0,
+                                   "imuAngle": [0.0, -12.5, 90.0]})
+    assert st["mode"] == 5
+    assert st["pitch"] == -12.5
+    assert st["angles"] == [0.0, -12.5, 90.0]

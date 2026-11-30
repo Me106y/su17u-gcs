@@ -40,6 +40,7 @@ class PromClient(QThread):
     heartbeatInfo = pyqtSignal(dict)  # {count, cpu, temp, nodes, raw}
     paramsUpdated = pyqtSignal(dict)
     locationSource = pyqtSignal(dict)   # {param, id, name}
+    gimbalState = pyqtSignal(dict)      # MSG 4：mode/pitch/angles
 
     def __init__(self, cfg: Config, parent=None) -> None:
         super().__init__(parent)
@@ -55,6 +56,7 @@ class PromClient(QThread):
         self._scripts: List[Dict[str, Any]] = []
         self._last_params: Dict[str, Any] = {}
         self._location_source: Dict[str, Any] = {}
+        self._gimbal_state: Dict[str, Any] = {}
         self._control: Dict[str, Any] = {}
         self._state: Dict[str, Any] = {
             "connected": False, "lat": None, "lon": None, "alt_rel": None, "alt_msl": None,
@@ -76,6 +78,14 @@ class PromClient(QThread):
 
     def send_script(self, cmd: str) -> None:
         self._enqueue(("script", cmd))
+
+    def gimbal_home(self) -> None:
+        """云台回中（停止自动摆动）。"""
+        self._enqueue(("gimbal_home", None))
+
+    def gimbal_hold(self, pitch: float = 0.0) -> None:
+        """固定俯仰角（默认水平），镜头不再移动。"""
+        self._enqueue(("gimbal_angle", (pitch, 0.0, 0.0)))
 
     def set_ros_param(self, name: str, value: Any, value_type: int = 5) -> None:
         """写一个机载 ROS 参数（PARAMSETTINGS module=6）。"""
@@ -153,6 +163,10 @@ class PromClient(QThread):
                 ok = self._send(proto.MsgId.PARAMSETTINGS, proto.p_param_set(data))
                 self.textInfo.emit({"level": 0 if ok else 2,
                                     "message": "参数已写入" if ok else "参数写入失败"})
+            elif kind == "gimbal_home":
+                self._send(proto.MsgId.GIMBALCONTROL, proto.p_gimbal_home())
+            elif kind == "gimbal_angle" and data is not None:
+                self._send(proto.MsgId.GIMBALCONTROL, proto.p_gimbal_angle(*data))
             elif kind == "param_search" and data:
                 self._send(proto.MsgId.PARAMSETTINGS, proto.p_param_search(str(data)), report_error=False)
             elif kind == "script" and data:
@@ -184,6 +198,10 @@ class PromClient(QThread):
                 self.telemetry.emit(dict(self._state))
                 self.linkChanged.emit(True)
                 log.info("Prometheus 链路已建立（收到机载心跳）")
+        elif msg_id == proto.MsgId.GIMBALSTATE:
+            state = proto.parse_gimbal_state(payload)
+            self._gimbal_state = state
+            self.gimbalState.emit(state)
         elif msg_id == proto.MsgId.UAVCONTROLSTATE:
             cs = proto.parse_control_state(payload)
             self._control = cs

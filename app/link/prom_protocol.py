@@ -224,6 +224,64 @@ def p_mode_selection(mode: int = 1, select_id=(1,), use_mode: int = 0,
             "is_simulation": bool(is_simulation), "swarm_num": swarm_num, "cmd": cmd}
 
 
+def p_gimbal_control(rpy_mode: int = 1, roll: int = 2, pitch: int = 2, yaw: int = 2,
+                     r: float = 0.0, p: float = 0.0, y: float = 0.0,
+                     gimbal_id: int = 1) -> Dict[str, Any]:
+    """MSG 102 GIMBALCONTROL。
+
+    rpy_mode: 1=manual（配合 roll/pitch/yaw=2 表示角度控制） 2=home（回中）
+    roll/pitch/yaw: 0=noCtl 1=velocityCtl 2=angleCtl
+    r/p/y: 角度（度）或速度（度/秒），取决于 ControlMode
+    """
+    return {
+        "Id": int(gimbal_id),
+        "rpyMode": int(rpy_mode),
+        "roll": int(roll),
+        "pitch": int(pitch),
+        "yaw": int(yaw),
+        "rValue": float(r),
+        "pValue": float(p),
+        "yValue": float(y),
+        "focusMode": 1,
+        "zoomMode": 1,
+    }
+
+
+def p_gimbal_home(gimbal_id: int = 1) -> Dict[str, Any]:
+    """回中：rpyMode=2。"""
+    return p_gimbal_control(rpy_mode=2, gimbal_id=gimbal_id)
+
+
+def p_gimbal_angle(pitch: float = 0.0, roll: float = 0.0, yaw: float = 0.0,
+                   gimbal_id: int = 1) -> Dict[str, Any]:
+    """固定角度（默认俯仰 0°，即镜头水平）。"""
+    return p_gimbal_control(rpy_mode=1, roll=2, pitch=2, yaw=2,
+                            r=roll, p=pitch, y=yaw, gimbal_id=gimbal_id)
+
+
+def parse_gimbal_state(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """MSG 4 GIMBALSTATE → 常用字段。"""
+    def _f(key):
+        try:
+            return float(payload.get(key))
+        except (TypeError, ValueError):
+            return None
+
+    angles = payload.get("imuAngle") or []
+    try:
+        imu = [float(x) for x in angles]
+    except (TypeError, ValueError):
+        imu = []
+    return {
+        "id": payload.get("Id"),
+        "mode": payload.get("mode"),
+        "recording": payload.get("isRecording"),
+        "zoom": _f("zoomVal"),
+        "pitch": imu[1] if len(imu) > 1 else None,
+        "angles": imu,
+    }
+
+
 def p_script(cmd: str) -> Dict[str, Any]:
     """功能脚本：等同于官方 GCS 点击"功能脚本"按钮。"""
     return p_mode_selection(mode=8, cmd=cmd)

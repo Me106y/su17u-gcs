@@ -72,6 +72,7 @@ class FlightService(QObject):
         self.prom_scripts: list = []
         self.prom_params: Dict[str, Any] = {}
         self.prom_location: Dict[str, Any] = {}
+        self.prom_gimbal: Dict[str, Any] = {}
         self._create_link()
 
         self._last_image = None
@@ -134,6 +135,7 @@ class FlightService(QObject):
             worker.heartbeatInfo.connect(self._on_heartbeat)
             worker.paramsUpdated.connect(self._on_params)
             worker.locationSource.connect(self._on_location_source)
+            worker.gimbalState.connect(self._on_gimbal_state)
             self.prom = worker
         else:
             worker = MavlinkWorker(self.cfg)
@@ -440,6 +442,26 @@ class FlightService(QObject):
     def _on_heartbeat(self, hb: Dict[str, Any]) -> None:
         self.prom_heartbeat = dict(hb)
 
+    def _on_gimbal_state(self, state: Dict[str, Any]) -> None:
+        self.prom_gimbal = dict(state)
+
+    def gimbal_home(self) -> Dict[str, Any]:
+        """云台回中。"""
+        if self.link_mode != "prometheus":
+            return {"ok": False, "reason": "仅 Prometheus 协议模式支持云台控制"}
+        self.link.gimbal_home()
+        return {"ok": True}
+
+    def gimbal_hold(self, pitch: float = 0.0) -> Dict[str, Any]:
+        """固定云台俯仰角（默认水平），镜头停止移动。"""
+        if self.link_mode != "prometheus":
+            return {"ok": False, "reason": "仅 Prometheus 协议模式支持云台控制"}
+        self.link.gimbal_home()
+        self.link.gimbal_hold(pitch)
+        self.flight_log.event("gimbal_hold", pitch=pitch)
+        self._alert("info", f"已发送云台锁定命令（pitch={pitch}°）", dedupe_s=0)
+        return {"ok": True, "pitch": pitch}
+
     def _on_params(self, params: Dict[str, Any]) -> None:
         self.prom_params = dict(params)
 
@@ -507,6 +529,7 @@ class FlightService(QObject):
                 "text": self.prom_text[-5:],
                 "location": self.prom_location,
                 "params": {k: v for k, v in self.prom_params.items() if k != "_module"},
+                "gimbal": self.prom_gimbal,
             }
         mission = dict(self.mission)
         tgt = mission.get("target")
