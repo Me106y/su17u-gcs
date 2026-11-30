@@ -46,6 +46,32 @@ def test_main_window_builds_and_swagger_action(tmp_path, monkeypatch):
                             lambda url: opened.setdefault("url", url.toString()))
         win._open_swagger()
         assert opened.get("url", "").endswith("/docs")
+        # 模拟一帧遥测：未解锁 + 遥控器档位，检查右侧面板文字
+        snap = {
+            "telemetry": {"connected": True, "armed": False, "mode": "ALTCTL",
+                          "lat": 30.7, "lon": 103.8, "alt_rel": 0.0, "groundspeed": 0.0,
+                          "roll": 0.0, "pitch": 0.0, "yaw": 0.0,
+                          "battery_pct": 55, "battery_voltage": 22.2,
+                          "satellites": 0, "fix_type": 0, "location_source": "MID360"},
+            "video": {"state": "idle", "fps": 0.0},
+            "prometheus": {"control": {"control_state_name": "INIT"}},
+            "rc": {"connected": True, "channels": [1500] * 16, "switches": {
+                "SWA": {"channel": 5, "pwm": 1000, "position": "最上", "meaning": "上锁档"},
+                "SWB": {"channel": 6, "pwm": 1500, "position": "中间", "meaning": "遥控器位置控制"},
+                "SWC": {"channel": 7, "pwm": 1500, "position": "中间", "meaning": "--"},
+                "SWD": {"channel": 8, "pwm": 2000, "position": "最下", "meaning": "降落模式 LAND_CONTROL"},
+            }},
+        }
+        win.status_panel.update_state(snap)
+        hint = win.status_panel._armed_hint
+        assert hint is not None and "SWA" in hint.text()
+        assert "最上" in win.status_panel._labels["sw_a"].text()
+        assert "1000" in win.status_panel._labels["sw_a"].text()
+        assert "最下" in win.status_panel._labels["sw_d"].text()
+        # 已解锁时提示切换
+        snap["telemetry"]["armed"] = True
+        win.status_panel.update_state(snap)
+        assert "已解锁" in hint.text()
     finally:
         win.close()
         svc.stop()

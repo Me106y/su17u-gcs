@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import time
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QColor, QFont
 from PyQt5.QtWidgets import (
     QFormLayout,
     QGroupBox,
+    QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
@@ -18,6 +19,7 @@ from PyQt5.QtWidgets import (
 
 _FIELDS = [
     ("link", "链路"), ("mode", "模式"), ("armed", "解锁"),
+    ("sw_a", "SWA"), ("sw_b", "SWB"), ("sw_c", "SWC"), ("sw_d", "SWD"),
     ("pos", "位置"), ("alt", "高度"), ("speed", "地速"),
     ("att", "姿态"), ("battery", "电量"), ("gps", "GPS"),
     ("loc", "定位源"), ("ctl", "控制状态"),
@@ -34,11 +36,31 @@ class StatusPanel(QWidget):
         form = QFormLayout(box)
         form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self._labels: Dict[str, QLabel] = {}
+        self._armed_hint: Optional[QLabel] = None
         for key, title in _FIELDS:
             lab = QLabel("--")
             lab.setFont(QFont("Consolas", 10))
             self._labels[key] = lab
-            form.addRow(f"{title}:", lab)
+            if key == "armed":
+                row = QWidget()
+                h = QHBoxLayout(row)
+                h.setContentsMargins(0, 0, 0, 0)
+                h.setSpacing(8)
+                h.addWidget(lab)
+                self._armed_hint = QLabel("SWA 下拨 2 秒解锁")
+                self._armed_hint.setFont(QFont("Microsoft YaHei", 8))
+                self._armed_hint.setWordWrap(True)
+                self._armed_hint.setStyleSheet("color:#e67e22;")
+                self._armed_hint.setToolTip(
+                    "解锁步骤：\n"
+                    "1) 确认 SWC 在最上方（紧急停桨开关未下拨）\n"
+                    "2) 电池电量 ≥40%（电压约 22V 以上）\n"
+                    "3) 把 SWA 拨到最下方并保持 2 秒\n"
+                    "4) 界面“解锁”变为 ARMED 即成功")
+                h.addWidget(self._armed_hint, 1)
+                form.addRow(f"{title}:", row)
+            else:
+                form.addRow(f"{title}:", lab)
         layout.addWidget(box)
 
         abox = QGroupBox("告警（最近 3 条）")
@@ -60,6 +82,39 @@ class StatusPanel(QWidget):
         armed = bool(t.get("armed"))
         s["armed"].setText("ARMED" if armed else "DISARMED")
         s["armed"].setStyleSheet("color:#e67e22;" if armed else "color:#888;")
+        if self._armed_hint is not None:
+            if armed:
+                self._armed_hint.setText("已解锁（SWA 在解锁档）")
+                self._armed_hint.setStyleSheet("color:#2e9e4f;")
+            else:
+                self._armed_hint.setText("SWA 下拨 2 秒解锁")
+                self._armed_hint.setStyleSheet("color:#e67e22;")
+                self._armed_hint.setToolTip(
+                    "解锁步骤：\n"
+                    "1) 确认 SWC 在最上方（紧急停桨开关未下拨）\n"
+                    "2) 电池电量 ≥40%（电压约 22V 以上）\n"
+                    "3) 把 SWA 拨到最下方并保持 2 秒\n"
+                    "4) 界面“解锁”变为 ARMED 即成功")
+        rc = snap.get("rc") or {}
+        switches = rc.get("switches") or {}
+        for key, name in (("sw_a", "SWA"), ("sw_b", "SWB"), ("sw_c", "SWC"), ("sw_d", "SWD")):
+            sw = switches.get(name) or {}
+            pos = sw.get("position") or "--"
+            pwm = sw.get("pwm")
+            meaning = sw.get("meaning") or ""
+            if not rc.get("connected") or pwm is None:
+                s[key].setText("--（未收到遥控器数据）")
+                s[key].setStyleSheet("color:#888;")
+                continue
+            s[key].setText(f"{pos}（{pwm}）{meaning}")
+            if name == "SWC" and pos == "最下":
+                s[key].setStyleSheet("color:#c0392b; font-weight:bold;")
+            elif name == "SWA" and pos == "最下":
+                s[key].setStyleSheet("color:#e67e22;")
+            elif name == "SWB" and pos == "最下":
+                s[key].setStyleSheet("color:#2e9e4f;")
+            else:
+                s[key].setStyleSheet("")
         lat, lon = t.get("lat"), t.get("lon")
         try:
             gps_ready = int(t.get("fix_type") or 0) >= 3 and int(t.get("satellites") or 0) >= 6

@@ -129,6 +129,17 @@ py -m venv .venv --system-site-packages
 界面底部「设点飞行」一行的 **「悬停」「降落」「云台锁定」** 按钮（与「清除航点」「检查清单」同一行）；API：`POST /api/v1/flight/command {"action": "hover"|"land", "confirm": true}`；
 命令行：`tools/flight_cmd.py --hover --confirm` / `--land --confirm`（先运行 `--status` 查看条件是否满足）。
 
+### 右侧状态面板：遥控器拨杆 + 解锁提示
+
+- 右侧「状态」新增 **SWA / SWB / SWC / SWD** 四行，实时显示档位（最上/中间/最下）+ PWM + 含义：
+  - SWA：上锁档 / 解锁档
+  - SWB：INIT / 遥控器位置控制 / **命令控制 COMMAND_CONTROL**
+  - SWC：正常 / **紧急停桨**（下拨时标红）
+  - SWD：正常 / **降落模式 LAND_CONTROL**
+- **「解锁」行右侧直接显示提示**：未解锁时显示「SWA 下拨 2 秒解锁」（悬停可看完整步骤：SWC 须在最上、电池 ≥40%、SWA 下拨保持 2 秒）
+- 数据来源：PX4 MAVLink `RC_CHANNELS` + 参数 `RC_MAP_ARM_SW/MODE_SW/KILL_SW/OFFB_SW`（读不到时默认通道 5~8）；只读，不发任何控制指令
+- 飞机未上电时显示「--（未收到遥控器数据）」
+
 **安全设计**：软件**不做解锁、不切模式、不负责起飞**，只在满足以下全部条件时才允许发送：
 
 1. 已解锁（`armed=true`）——用遥控器解锁；

@@ -44,7 +44,13 @@ def main() -> int:
 
     conn = mavutil.mavlink_connection(f"udpout:{args.host}:{args.port}",
                                       source_system=255, source_component=190)
-    hb = conn.wait_heartbeat(timeout=8)
+    # udpout 需先发 GCS 心跳，对端才会回数据
+    hb = None
+    deadline = time.time() + 10
+    while time.time() < deadline and hb is None:
+        conn.mav.heartbeat_send(mavutil.mavlink.MAV_TYPE_GCS,
+                                mavutil.mavlink.MAV_AUTOPILOT_INVALID, 0, 0, 0)
+        hb = conn.recv_match(type="HEARTBEAT", blocking=True, timeout=1.0)
     if hb is None:
         print("未收到飞控心跳")
         return 1

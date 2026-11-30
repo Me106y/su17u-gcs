@@ -19,6 +19,7 @@ from app.core.state import FlightState, Telemetry
 from app.link.mavlink_client import MavlinkWorker
 from app.link.prom_client import PromClient
 from app.link.px4_link import GpsEnabler
+from app.link.rc_monitor import RcMonitor
 from app.service.hub import Hub
 from app.video.pipeline import VideoWorker
 from app.video.recorder import Recorder
@@ -90,6 +91,8 @@ class FlightService(QObject):
         self._stopped = False
         self._gps_job: Optional[GpsEnabler] = None
         self.gps_last: Dict[str, Any] = {}
+        self.rc_state: Dict[str, Any] = {}
+        self.rc_monitor: Optional[RcMonitor] = None
 
     # ------------------------------------------------------------------
     # GPS 启用（PX4 参数 + 重启飞控）
@@ -219,6 +222,9 @@ class FlightService(QObject):
         except Exception:  # noqa: BLE001
             log.debug("视频源自动发现失败", exc_info=True)
 
+    def _on_rc(self, state: Dict[str, Any]) -> None:
+        self.rc_state = dict(state)
+
     def start(self) -> None:
         log.info("会话目录: %s", self.session_dir)
         self._cleanup_old_flights()
@@ -227,6 +233,9 @@ class FlightService(QObject):
         self.video.start()
         if self.link is not None:
             self.link.start()
+        self.rc_monitor = RcMonitor(self.cfg)
+        self.rc_monitor.rcUpdated.connect(self._on_rc)
+        self.rc_monitor.start()
         self._timer.start()
 
     def stop(self) -> None:
@@ -234,6 +243,10 @@ class FlightService(QObject):
             return
         self._stopped = True
         self._timer.stop()
+        if self.rc_monitor is not None:
+            self.rc_monitor.stop()
+            self.rc_monitor.wait(2000)
+            self.rc_monitor = None
         self.video.stop()
         self.video.wait(4000)
         if self.link is not None:
@@ -545,6 +558,7 @@ class FlightService(QObject):
         snap["video_source"] = self.cfg.rtsp_url
         snap["checklist_ok"] = self.checklist_ok
         snap["link"] = self.link_summary()
+        snap["rc"] = self.rc_state
         snap["gps_job"] = {"running": bool(self._gps_job and self._gps_job.isRunning()),
                            "last": self.gps_last}
         if self.link_mode == "prometheus":
