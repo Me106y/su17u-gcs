@@ -139,18 +139,6 @@ class MainWindow(QMainWindow):
         self.act_docs.triggered.connect(self._open_swagger)
         tb.addAction(self.act_docs)
 
-        self.act_hover = QAction("悬停", self)
-        self.act_hover.triggered.connect(self._on_hover)
-        tb.addAction(self.act_hover)
-
-        self.act_land = QAction("降落", self)
-        self.act_land.triggered.connect(self._on_land)
-        tb.addAction(self.act_land)
-
-        self.act_gimbal = QAction("云台锁定", self)
-        self.act_gimbal.triggered.connect(self._on_gimbal_hold)
-        tb.addAction(self.act_gimbal)
-
         self.act_gps = QAction("GPS 配置…", self)
         self.act_gps.triggered.connect(self._on_gps_config)
         tb.addAction(self.act_gps)
@@ -190,42 +178,6 @@ class MainWindow(QMainWindow):
             idx = self.combo_link.findData(self.service.link_mode)
             self.combo_link.setCurrentIndex(idx)
         self._update_script_action()
-
-    def _flight_cmd_confirm(self, action: str) -> None:
-        from app.core.flight_cmd import RC_GUIDE, describe
-
-        if action == "land":
-            text = ("确认发送【自动降落】？\n\n"
-                    "· 确认飞机下方无人、场地安全；\n"
-                    "· 如定位异常请立即把遥控器 SWB 拨回最上方改手动降落，"
-                    "必要时 SWC 下拨紧急停桨。\n\n" + RC_GUIDE)
-        else:
-            text = ("确认发送【当前点悬停】？\n\n" + RC_GUIDE)
-        if QMessageBox.question(self, describe(action), text) != QMessageBox.Yes:
-            return
-        res = self.service.flight_command(action)
-        if res.get("ok"):
-            self.statusBar().showMessage(f"已发送{res.get('name')}指令", 8000)
-        else:
-            QMessageBox.warning(self, describe(action) + " 被拒绝", res.get("reason", ""))
-
-    def _on_hover(self) -> None:
-        self._flight_cmd_confirm("hover")
-
-    def _on_land(self) -> None:
-        self._flight_cmd_confirm("land")
-
-    def _on_gimbal_hold(self) -> None:
-        if QMessageBox.question(
-                self, "云台锁定",
-                "发送云台「回中 + 锁定水平」命令，让镜头停止移动？\n"
-                "（仅在官方协议模式下有效）") != QMessageBox.Yes:
-            return
-        res = self.service.gimbal_hold(0.0)
-        if res.get("ok"):
-            self.statusBar().showMessage("已发送云台锁定命令（回中 + 水平）", 8000)
-        else:
-            QMessageBox.warning(self, "云台锁定", res.get("reason", "发送失败"))
 
     def _open_swagger(self) -> None:
         cfg = self.service.cfg

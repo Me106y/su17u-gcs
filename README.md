@@ -126,7 +126,7 @@ py -m venv .venv --system-site-packages
 
 ## 悬停 / 降落（软件命令，不负责解锁）
 
-工具栏新增 **「悬停」「降落」** 按钮；API：`POST /api/v1/flight/command {"action": "hover"|"land", "confirm": true}`；
+界面底部「设点飞行」一行的 **「悬停」「降落」「云台锁定」** 按钮（与「清除航点」「检查清单」同一行）；API：`POST /api/v1/flight/command {"action": "hover"|"land", "confirm": true}`；
 命令行：`tools/flight_cmd.py --hover --confirm` / `--land --confirm`（先运行 `--status` 查看条件是否满足）。
 
 **安全设计**：软件**不做解锁、不切模式、不负责起飞**，只在满足以下全部条件时才允许发送：

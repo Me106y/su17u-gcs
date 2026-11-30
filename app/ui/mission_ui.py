@@ -221,7 +221,17 @@ class MissionPanel(QWidget):
         self.btn_clear.clicked.connect(self._on_clear)
         self.btn_checklist = QPushButton("检查清单")
         self.btn_checklist.clicked.connect(self._on_checklist_dialog)
+        # 悬停 / 降落 / 云台锁定 与 清除航点、检查清单 同一行
+        self.btn_hover = QPushButton("悬停")
+        self.btn_hover.clicked.connect(self._on_hover)
+        self.btn_land = QPushButton("降落")
+        self.btn_land.clicked.connect(self._on_land)
+        self.btn_gimbal = QPushButton("云台锁定")
+        self.btn_gimbal.clicked.connect(self._on_gimbal_hold)
         for b in (self.btn_check, self.btn_upload, self.btn_clear, self.btn_checklist):
+            row.addWidget(b)
+        row.addSpacing(18)
+        for b in (self.btn_hover, self.btn_land, self.btn_gimbal):
             row.addWidget(b)
         row.addStretch(1)
         grid.addLayout(row, 1, 0, 1, 8)
@@ -284,6 +294,42 @@ class MissionPanel(QWidget):
             return
         self.service.cancel_mission()
         self.statusBar_msg("已清除航点")
+
+    def _flight_cmd_confirm(self, action: str) -> None:
+        from app.core.flight_cmd import RC_GUIDE, describe
+
+        if action == "land":
+            text = ("确认发送【自动降落】？\n\n"
+                    "· 确认飞机下方无人、场地安全；\n"
+                    "· 如定位异常请立即把遥控器 SWB 拨回最上方改手动降落，"
+                    "必要时 SWC 下拨紧急停桨。\n\n" + RC_GUIDE)
+        else:
+            text = ("确认发送【当前点悬停】？\n\n" + RC_GUIDE)
+        if QMessageBox.question(self, describe(action), text) != QMessageBox.Yes:
+            return
+        res = self.service.flight_command(action)
+        if res.get("ok"):
+            self.statusBar_msg(f"已发送{res.get('name')}指令")
+        else:
+            QMessageBox.warning(self, describe(action) + " 被拒绝", res.get("reason", ""))
+
+    def _on_hover(self) -> None:
+        self._flight_cmd_confirm("hover")
+
+    def _on_land(self) -> None:
+        self._flight_cmd_confirm("land")
+
+    def _on_gimbal_hold(self) -> None:
+        if QMessageBox.question(
+                self, "云台锁定",
+                "发送云台「回中 + 锁定水平」命令，让镜头停止移动？\n"
+                "（仅在官方协议模式下有效）") != QMessageBox.Yes:
+            return
+        res = self.service.gimbal_hold(0.0)
+        if res.get("ok"):
+            self.statusBar_msg("已发送云台锁定命令（回中 + 水平）")
+        else:
+            QMessageBox.warning(self, "云台锁定", res.get("reason", "发送失败"))
 
     def _on_checklist_dialog(self) -> None:
         dlg = ChecklistDialog(self)
