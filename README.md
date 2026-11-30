@@ -124,6 +124,53 @@ py -m venv .venv --system-site-packages
 | 官方 GCS-Pro | UAV1 = 192.168.1.88:55555 配置正确；**视频流地址原为空**，已设为 `rtsp://192.168.1.99:1234/test.sdp` 并保存 |
 | 已知限制 | 官方 GCS 与 SU17-GCS 抢 55556；实测电量 12% 需充电 |
 
+## HTTP API（Swagger UI）
+
+地面站启动后，浏览器打开 **<http://127.0.0.1:8000/docs>** 即可在 Swagger UI 里直接点
+"Try it out" 测试所有接口；备用文档 `/redoc`，OpenAPI JSON `/openapi.json`。
+界面工具栏也有 **「API 文档」** 按钮可一键打开。
+
+### 指定无人机 + 视频流后缀（本次新增）
+
+```http
+POST /api/v1/video/stream
+Content-Type: application/json
+
+{
+  "drone": "gimbal",          // 无人机：IPv4 或别名 gimbal/aircraft/lq
+  "suffix": "/test.sdp",      // 视频流后缀，带不带前导斜杠均可
+  "port": 1234,               // RTSP 端口
+  "apply": true               // true=立即切换；false=只拼地址预览
+}
+```
+
+返回：
+
+```json
+{"ok": true, "url": "rtsp://192.168.1.99:1234/test.sdp",
+ "applied": true, "unchanged": false,
+ "video": {"url": "...", "state": "playing", "fps": 25.0, "frames": 123}}
+```
+
+相关接口：
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/v1/video/presets` | 可用无人机别名、默认端口/后缀/示例地址 |
+| GET | `/api/v1/video/url?drone=gimbal&suffix=test.sdp&port=1234` | 只拼地址（不切换，先预览） |
+| POST | `/api/v1/video/stream` | 按 drone + suffix 拼地址并切换视频源 |
+| GET | `/api/v1/video/source` | 当前视频源与状态 |
+| POST | `/api/v1/video/source` | 直接给完整 RTSP 地址 |
+| POST | `/api/v1/video/record` | `{"action": "start"|"stop"}` |
+| POST | `/api/v1/snapshot` | 保存当前帧截图 |
+
+命令行示例：
+
+```bash
+curl "http://127.0.0.1:8000/api/v1/video/url?drone=gimbal&suffix=test.sdp"
+curl -X POST "http://127.0.0.1:8000/api/v1/video/stream" -H "Content-Type: application/json"      -d '{"drone":"gimbal","suffix":"/test.sdp","port":1234,"apply":true}'
+```
+
 ## 视频源（在界面里直接看/改）
 
 - **状态栏常驻显示当前视频源**：`视频源 rtsp://192.168.1.99:1234/test.sdp`

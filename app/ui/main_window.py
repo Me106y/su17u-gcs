@@ -135,6 +135,10 @@ class MainWindow(QMainWindow):
         self.act_loc.triggered.connect(self._on_switch_location)
         tb.addAction(self.act_loc)
 
+        self.act_docs = QAction("API 文档", self)
+        self.act_docs.triggered.connect(self._open_swagger)
+        tb.addAction(self.act_docs)
+
         self.act_gps = QAction("GPS 配置…", self)
         self.act_gps.triggered.connect(self._on_gps_config)
         tb.addAction(self.act_gps)
