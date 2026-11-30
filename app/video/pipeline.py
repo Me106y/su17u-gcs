@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import subprocess
+import sys
 import threading
 import time
 from typing import Optional
@@ -111,9 +112,11 @@ class VideoWorker(QThread):
             cmd = self._cmd()
             log.info("启动视频管线(第 %d 次): %s", attempt + 1, " ".join(cmd))
             try:
+                # pythonw(GUI 子系统) 下启动 ffmpeg 控制台程序会弹出黑窗，用 CREATE_NO_WINDOW 隐藏
+                _flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
                 self._proc = subprocess.Popen(
                     cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                    bufsize=0,
+                    bufsize=0, creationflags=_flags,
                 )
             except FileNotFoundError:
                 log.error("未找到 ffmpeg，请确认已安装并在 PATH 中")

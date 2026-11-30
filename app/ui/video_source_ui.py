@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 
 from PyQt5.QtGui import QFont
 from PyQt5.QtWidgets import (
@@ -60,7 +61,9 @@ class VideoSourceDialog(QDialog):
                "-show_entries", "stream=codec_name,width,height,avg_frame_rate",
                "-of", "default=nw=1", url]
         try:
-            out = subprocess.run(cmd, capture_output=True, text=True, timeout=12)
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=12,
+                             creationflags=(subprocess.CREATE_NO_WINDOW
+                                           if sys.platform == "win32" else 0))
             if out.returncode == 0:
                 self.log.appendPlainText("  OK:\n" + out.stdout.strip())
             else:

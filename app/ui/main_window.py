@@ -4,8 +4,8 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from PyQt5.QtCore import Qt, QTimer
-from PyQt5.QtGui import QFont
+from PyQt5.QtCore import Qt, QTimer, QUrl
+from PyQt5.QtGui import QDesktopServices, QFont
 from PyQt5.QtWidgets import (
     QAction,
     QComboBox,
@@ -178,6 +178,12 @@ class MainWindow(QMainWindow):
             idx = self.combo_link.findData(self.service.link_mode)
             self.combo_link.setCurrentIndex(idx)
         self._update_script_action()
+
+    def _open_swagger(self) -> None:
+        cfg = self.service.cfg
+        url = f"http://{cfg.api_host}:{cfg.api_port}/docs"
+        QDesktopServices.openUrl(QUrl(url))
+        self.statusBar().showMessage(f"已打开 Swagger UI: {url}", 8000)
 
     def _on_video_source(self) -> None:
         dlg = VideoSourceDialog(self.service, self)
