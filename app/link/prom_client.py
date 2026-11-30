@@ -79,6 +79,14 @@ class PromClient(QThread):
     def send_script(self, cmd: str) -> None:
         self._enqueue(("script", cmd))
 
+    def hover(self) -> None:
+        """当前点悬停（Agent_CMD=2）。"""
+        self._enqueue(("hover", None))
+
+    def land(self) -> None:
+        """自动降落（Agent_CMD=3）。"""
+        self._enqueue(("land", None))
+
     def gimbal_home(self) -> None:
         """云台回中（停止自动摆动）。"""
         self._enqueue(("gimbal_home", None))
@@ -163,6 +171,10 @@ class PromClient(QThread):
                 ok = self._send(proto.MsgId.PARAMSETTINGS, proto.p_param_set(data))
                 self.textInfo.emit({"level": 0 if ok else 2,
                                     "message": "参数已写入" if ok else "参数写入失败"})
+            elif kind == "hover":
+                self._send(proto.MsgId.UAVCOMMAND, proto.p_hover_current(command_id=self._cmd_id))
+            elif kind == "land":
+                self._send(proto.MsgId.UAVCOMMAND, proto.p_land(command_id=self._cmd_id))
             elif kind == "gimbal_home":
                 self._send(proto.MsgId.GIMBALCONTROL, proto.p_gimbal_home())
             elif kind == "gimbal_angle" and data is not None:

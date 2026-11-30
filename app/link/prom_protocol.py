@@ -150,8 +150,13 @@ def p_lat_lon_alt(lat: float, lon: float, alt_rel: float, command_id: int = 1) -
 
 
 def p_hover_current(command_id: int = 1) -> Dict[str, Any]:
-    """当前点悬停（官方 GCS 的"停止/悬停"，不是降落）。"""
+    """当前点悬停（Agent_CMD=2，官方 GCS 的"停止/悬停"，不是降落）。"""
     return p_uav_command(agent_cmd=2, move_mode=0, command_id=command_id)
+
+
+def p_land(command_id: int = 1) -> Dict[str, Any]:
+    """自动降落（Agent_CMD=3）。"""
+    return p_uav_command(agent_cmd=3, move_mode=0, command_id=command_id)
 
 
 #: Prometheus uav_control 定位源枚举（/uav_control_main_1/control/location_source）

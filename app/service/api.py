@@ -49,6 +49,12 @@ class ScriptRequest(BaseModel):
     confirm: bool = False
 
 
+class FlightCommandRequest(BaseModel):
+    action: str = Field(..., examples=["hover", "land"],
+                        description="hover=当前点悬停；land=自动降落")
+    confirm: bool = Field(False, description="必须为 true")
+
+
 class LocationSourceRequest(BaseModel):
     source: Any      # "GPS" / "MID360" / 4 / 10 ...
     confirm: bool = False
@@ -207,6 +213,21 @@ def create_app(service: FlightService, cfg: Config) -> FastAPI:
             raise HTTPException(400, detail={"code": "VALIDATION_FAILED",
                                              "message": "目标校验未通过",
                                              "reasons": res.get("reasons", [])})
+        return res
+
+    @app.post("/api/v1/flight/command", tags=["任务"],
+              summary="悬停 / 降落（需已解锁 + SWB 拨到最下 COMMAND_CONTROL）")
+    def flight_command(req: FlightCommandRequest) -> Dict[str, Any]:
+        if not req.confirm:
+            raise HTTPException(400, detail={"code": "CONFIRM_REQUIRED",
+                                             "message": "需要 confirm=true"})
+        action = req.action.strip().lower()
+        if action not in ("hover", "land"):
+            raise HTTPException(400, detail={"code": "BAD_REQUEST",
+                                             "message": "action 必须是 hover 或 land"})
+        res = service.flight_command(action)
+        if not res.get("ok"):
+            raise HTTPException(409, detail={"code": "REJECTED", "message": res.get("reason", "")})
         return res
 
     @app.post("/api/v1/mission/cancel")

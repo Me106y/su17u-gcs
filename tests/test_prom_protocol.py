@@ -166,3 +166,12 @@ def test_parse_gimbal_state():
     assert st["mode"] == 5
     assert st["pitch"] == -12.5
     assert st["angles"] == [0.0, -12.5, 90.0]
+
+
+
+def test_hover_and_land_payloads():
+    hover = proto.p_hover_current()
+    assert hover["Agent_CMD"] == 2
+    land = proto.p_land()
+    assert land["Agent_CMD"] == 3
+    assert "Move_mode" in land and "Command_ID" in land

@@ -445,6 +445,32 @@ class FlightService(QObject):
     def _on_gimbal_state(self, state: Dict[str, Any]) -> None:
         self.prom_gimbal = dict(state)
 
+    def flight_command(self, action: str) -> Dict[str, Any]:
+        """悬停/降落：带安全校验（必须已解锁 + COMMAND_CONTROL）。"""
+        from app.core.flight_cmd import check_flight_command, describe
+
+        reason = check_flight_command(action, self.link_mode,
+                                      bool(self.state.telemetry.connected),
+                                      bool(self.state.telemetry.armed),
+                                      self.prom_control.get("control_state_name")
+                                      or self.prom_control.get("control_state"))
+        if reason:
+            self._alert("warn", f"{describe(action)}被拒绝：{reason}", dedupe_s=0)
+            return {"ok": False, "reason": reason}
+        self.flight_log.event("flight_command", action=action)
+        if action == "hover":
+            self.link.hover()
+        elif action == "land":
+            self.link.land()
+        self._alert("warn", f"已发送【{describe(action)}】指令", dedupe_s=0)
+        return {"ok": True, "action": action, "name": describe(action)}
+
+    def hover(self) -> Dict[str, Any]:
+        return self.flight_command("hover")
+
+    def land(self) -> Dict[str, Any]:
+        return self.flight_command("land")
+
     def gimbal_home(self) -> Dict[str, Any]:
         """云台回中。"""
         if self.link_mode != "prometheus":
