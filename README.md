@@ -159,6 +159,8 @@ Content-Type: application/json
 | GET | `/api/v1/video/presets` | 可用无人机别名、默认端口/后缀/示例地址 |
 | GET | `/api/v1/video/url?drone=gimbal&suffix=test.sdp&port=1234` | 只拼地址（不切换，先预览） |
 | POST | `/api/v1/video/stream` | 按 drone + suffix 拼地址并切换视频源 |
+| GET | `/api/v1/video/rtsp/{drone}/{suffix}` | **纯文本直接返回 RTSP 地址**：`/api/v1/video/rtsp/gimbal/test.sdp` → `rtsp://192.168.1.99:1234/test.sdp` |
+| POST | `/api/v1/video/rtsp/{drone}/{suffix}?apply=true` | 同上，但会切换视频源 |
 | GET | `/api/v1/video/source` | 当前视频源与状态 |
 | POST | `/api/v1/video/source` | 直接给完整 RTSP 地址 |
 | POST | `/api/v1/video/record` | `{"action": "start"|"stop"}` |
@@ -169,6 +171,16 @@ Content-Type: application/json
 ```bash
 curl "http://127.0.0.1:8000/api/v1/video/url?drone=gimbal&suffix=test.sdp"
 curl -X POST "http://127.0.0.1:8000/api/v1/video/stream" -H "Content-Type: application/json"      -d '{"drone":"gimbal","suffix":"/test.sdp","port":1234,"apply":true}'
+```
+
+如果希望**返回内容本身就是** `rtsp://...` 纯文本（不走 JSON、也没有 query 里的 `%2F` 编码）：
+
+```bash
+curl "http://127.0.0.1:8000/api/v1/video/rtsp/gimbal/test.sdp"
+# -> rtsp://192.168.1.99:1234/test.sdp
+
+curl -X POST "http://127.0.0.1:8000/api/v1/video/rtsp/gimbal/test.sdp"   # 同时切换视频源
+# -> rtsp://192.168.1.99:1234/test.sdp
 ```
 
 ## 视频源（在界面里直接看/改）
