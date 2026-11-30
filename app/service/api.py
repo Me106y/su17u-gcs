@@ -7,7 +7,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict
 
-from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import (FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect)
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from app.config import Config
@@ -129,6 +130,40 @@ def create_app(service: FlightService, cfg: Config) -> FastAPI:
         except VideoUrlError as exc:
             raise HTTPException(400, detail={"code": "BAD_REQUEST", "message": str(exc)})
         return {"ok": True, "drone": drone, "suffix": suffix, "port": port, "url": url}
+
+    @app.get("/api/v1/video/rtsp/{drone}/{suffix:path}", tags=["视频"],
+             summary="直接返回 RTSP 地址（纯文本，无 query 编码）",
+             response_class=PlainTextResponse,
+             responses={200: {"content": {"text/plain": {
+                 "example": "rtsp://192.168.1.99:1234/test.sdp"}}}})
+    def video_rtsp_text(drone: str,
+                        suffix: str,
+                        port: int = Query(DEFAULT_PORT, ge=1, le=65535)) -> PlainTextResponse:
+        """示例：`GET /api/v1/video/rtsp/gimbal/test.sdp` → 纯文本 `rtsp://192.168.1.99:1234/test.sdp`"""
+        try:
+            url = build_rtsp_url(drone, suffix, port)
+        except VideoUrlError as exc:
+            raise HTTPException(400, detail={"code": "BAD_REQUEST", "message": str(exc)})
+        return PlainTextResponse(url)
+
+    @app.post("/api/v1/video/rtsp/{drone}/{suffix:path}", tags=["视频"],
+              summary="按路径参数拼 RTSP 并切换（纯文本返回最终地址）",
+              response_class=PlainTextResponse)
+    def video_rtsp_apply(drone: str,
+                         suffix: str,
+                         port: int = Query(DEFAULT_PORT, ge=1, le=65535),
+                         apply: bool = Query(True, description="true=立即切换视频源")) -> PlainTextResponse:
+        """示例：`POST /api/v1/video/rtsp/gimbal/test.sdp` → 切换并返回 `rtsp://192.168.1.99:1234/test.sdp`"""
+        try:
+            url = build_rtsp_url(drone, suffix, port)
+        except VideoUrlError as exc:
+            raise HTTPException(400, detail={"code": "BAD_REQUEST", "message": str(exc)})
+        if apply:
+            res = service.set_rtsp_url(url)
+            if not res.get("ok"):
+                raise HTTPException(400, detail={"code": "BAD_REQUEST",
+                                                 "message": res.get("reason", "")})
+        return PlainTextResponse(url)
 
     @app.post("/api/v1/video/stream", tags=["视频"],
               summary="指定无人机+视频流后缀并切换视频源")

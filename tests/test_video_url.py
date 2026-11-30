@@ -40,3 +40,9 @@ def test_aliases_are_ipv4():
     import ipaddress
     for ip in DRONE_ALIASES.values():
         ipaddress.IPv4Address(ip)
+
+
+
+def test_suffix_with_subdir():
+    # 路径参数形式：/gimbal/live/stream1.sdp
+    assert build_rtsp_url("gimbal", "/live/stream1.sdp") == "rtsp://192.168.1.99:1234/live/stream1.sdp"
