@@ -57,6 +57,10 @@ def normalize_suffix(suffix: str) -> str:
         suffix = "/" + suffix
     if not _SUFFIX_RE.match(suffix):
         raise VideoUrlError(f"视频流后缀只能包含字母数字和 . _ - / ，收到: {suffix!r}")
+    # 只写名字（如 "test"）时自动补 .sdp，避免返回 http 形式的怪路径
+    last = suffix.rsplit("/", 1)[-1]
+    if last and "." not in last:
+        suffix += ".sdp"
     return suffix
 
 

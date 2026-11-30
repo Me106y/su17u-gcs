@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.config import Config
 from app.core.service import FlightService
-from app.core.video_url import VideoUrlError, build_rtsp_url, resolve_drone
+from app.core.video_url import VideoUrlError, build_rtsp_url, normalize_suffix, resolve_drone
 
 log = logging.getLogger(__name__)
 
@@ -113,7 +113,7 @@ def create_app(service: FlightService, cfg: Config) -> FastAPI:
     def video_url(suffix: str,
                   drone: str = Query("auto", description="auto=自动发现无人机 IP；也可填 IP 强制指定"),
                   port: int = Query(0, ge=0, le=65535,
-                                    description="0=自动（配置/发现），否则强制端口")) -> PlainTextResponse:
+                                    description="0=自动（推荐，自动发现端口），否则强制端口")) -> PlainTextResponse:
         """**唯一视频接口**：指定后缀（+可选无人机），返回纯文本 RTSP 地址。
 
         - `GET /api/v1/video/url/test.sdp` → `rtsp://<自动发现的IP>:1234/test.sdp`
@@ -136,7 +136,15 @@ def create_app(service: FlightService, cfg: Config) -> FastAPI:
                                    "或在 config.json 中指定 drone_ip"})
                 ip, found_port = found
                 use_port = use_port or found_port
-            url = build_rtsp_url(ip, suffix, use_port or cfg.rtsp_port)
+            final_port = use_port or cfg.rtsp_port
+            if port:  # 显式指定端口时必须真的是 RTSP 服务，否则返回 503 而不是假地址
+                from app.core.drone_discovery import rtsp_probe
+                if not rtsp_probe(ip, final_port, path=normalize_suffix(suffix)):
+                    raise HTTPException(503, detail={
+                        "code": "RTSP_PORT_UNREACHABLE",
+                        "message": f"指定端口 {final_port} 上 {ip} 没有 RTSP 服务；"
+                                   "去掉 port 参数（留 0）让系统自动发现端口"})
+            url = build_rtsp_url(ip, suffix, final_port)
         except VideoUrlError as exc:
             raise HTTPException(400, detail={"code": "BAD_REQUEST", "message": str(exc)})
         return PlainTextResponse(url)

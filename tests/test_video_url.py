@@ -46,3 +46,11 @@ def test_aliases_are_ipv4():
 def test_suffix_with_subdir():
     # 路径参数形式：/gimbal/live/stream1.sdp
     assert build_rtsp_url("gimbal", "/live/stream1.sdp") == "rtsp://192.168.1.99:1234/live/stream1.sdp"
+
+
+
+def test_suffix_auto_add_sdp():
+    # 只写名字时自动补 .sdp，避免出现 /test 这种奇怪路径
+    assert normalize_suffix("test") == "/test.sdp"
+    assert normalize_suffix("live/stream1") == "/live/stream1.sdp"
+    assert normalize_suffix("test.sdp") == "/test.sdp"

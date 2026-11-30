@@ -165,6 +165,29 @@ def tcp_open(ip: str, port: int, timeout: float = _SCAN_TIMEOUT) -> bool:
         return False
 
 
+def rtsp_probe(ip: str, port: int, path: str = "/test.sdp", timeout: float = 1.5) -> bool:
+    """发送 RTSP OPTIONS，确认该端口真的是 RTSP 服务（而不是随便一个开着端口的服务）。"""
+    url = f"rtsp://{ip}:{port}{path}"
+    try:
+        sock = socket.create_connection((ip, port), timeout=timeout)
+        sock.settimeout(timeout)
+        sock.sendall(f"OPTIONS {url} RTSP/1.0\r\nCSeq: 1\r\n"
+                     f"User-Agent: SU17U-GCS\r\n\r\n".encode())
+        data = b""
+        while len(data) < 512:
+            chunk = sock.recv(512)
+            if not chunk:
+                break
+            data += chunk
+            if b"\r\n\r\n" in data:
+                break
+        sock.close()
+        first = data.decode("utf-8", "ignore").split("\r\n")[0]
+        return first.startswith("RTSP/1.")
+    except OSError:
+        return False
+
+
 def _scan(prefixes: List[str], ports: Iterable[int], timeout: float) -> Optional[tuple]:
     hosts = candidate_hosts(prefixes)
     candidates = [(ip, port) for ip in hosts for port in ports]
@@ -193,13 +216,13 @@ def discover_rtsp_host(explicit_ip: str = "", ports: Iterable[int] = RTSP_CANDID
 
     if explicit_ip:
         for port in ports:
-            if tcp_open(explicit_ip, port, timeout=0.6):
+            if rtsp_probe(explicit_ip, port, timeout=1.0):
                 return explicit_ip, port
         return None
 
     now = time.time()
     if not force and _cache["ip"] and now - _cache["ts"] < _CACHE_TTL:
-        if tcp_open(_cache["ip"], _cache["port"] or ports[0], timeout=0.5):
+        if rtsp_probe(_cache["ip"], _cache["port"] or ports[0], timeout=1.0):
             return _cache["ip"], _cache["port"]
         _cache.update(ip="", ts=0.0, port=0)
 
@@ -219,6 +242,9 @@ def discover_rtsp_host(explicit_ip: str = "", ports: Iterable[int] = RTSP_CANDID
         found = _scan([prefix], ports, min(_SCAN_TIMEOUT, max(0.1, remaining / 64)))
         if found:
             ip, p = found
+            if not rtsp_probe(ip, p):
+                log.info("%s:%s 端口开放但不是 RTSP 服务，忽略", ip, p)
+                continue
             _cache.update(ip=ip, ts=time.time(), port=p)
             log.info("自动发现无人机 IP: %s:%s", ip, p)
             return ip, p
