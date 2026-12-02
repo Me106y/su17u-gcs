@@ -91,7 +91,17 @@ class StatusPanel(QWidget):
                 self._armed_hint.setText("已解锁（SWA 在解锁档）")
                 self._armed_hint.setStyleSheet("color:#2e9e4f;")
             else:
-                self._armed_hint.setText("SWA 下拨 2 秒解锁")
+                swa_down = False
+                try:
+                    swa = ((snap.get("rc") or {}).get("switches") or {}).get("SWA") or {}
+                    swa_down = swa.get("position") == "最下"
+                except Exception:  # noqa: BLE001
+                    swa_down = False
+                if swa_down:
+                    self._armed_hint.setText("SWA 已下拨但飞控未解锁：定位/传感器未就绪")
+                    self._armed_hint.setStyleSheet("color:#c0392b;")
+                else:
+                    self._armed_hint.setText("SWA 下拨 2 秒解锁")
                 self._armed_hint.setStyleSheet("color:#e67e22;")
                 self._armed_hint.setToolTip(
                     "解锁步骤：\n"

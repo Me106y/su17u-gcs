@@ -484,6 +484,13 @@ class FlightService(QObject):
                                       bool(self.state.telemetry.armed),
                                       self.prom_control.get("control_state_name")
                                       or self.prom_control.get("control_state"))
+        if reason and not self.state.telemetry.armed:
+            swa = ((self.rc_state.get("switches") or {}).get("SWA") or {})
+            if swa.get("position") == "最下":
+                reason = ("SWA 已在解锁档，但飞控仍未解锁（armed=false）。"
+                          "常见原因：定位数据未就绪（MID360 定位脚本未启动，EKF 无水平位置）、"
+                          "SWC 紧急停桨开关在下方、或传感器检查未通过。"
+                          "请先在官方地面站用功能脚本启动「SU17_MID360定位」后再解锁")
         if reason:
             self._alert("warn", f"{describe(action)}被拒绝：{reason}", dedupe_s=0)
             return {"ok": False, "reason": reason}

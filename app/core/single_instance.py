@@ -18,15 +18,17 @@ SERVER_NAME = "SU17U-GCS-single-instance"
 
 
 class SingleInstance(QObject):
-    def __init__(self, on_activate: Optional[Callable[[], None]] = None, parent=None) -> None:
+    def __init__(self, on_activate: Optional[Callable[[], None]] = None, parent=None,
+                 server_name: str = SERVER_NAME) -> None:
         super().__init__(parent)
         self._on_activate = on_activate
         self._server: Optional[QLocalServer] = None
+        self._name = server_name
 
     def acquire(self) -> bool:
         """True=本进程是主实例；False=已有实例（已请求其切到前台）。"""
         probe = QLocalSocket()
-        probe.connectToServer(SERVER_NAME)
+        probe.connectToServer(self._name)
         if probe.waitForConnected(400):
             probe.write(b"show")
             probe.flush()
@@ -36,10 +38,10 @@ class SingleInstance(QObject):
             return False
 
         # 清理可能的残留（上次异常退出）
-        QLocalServer.removeServer(SERVER_NAME)
+        QLocalServer.removeServer(self._name)
         self._server = QLocalServer(self)
         self._server.newConnection.connect(self._on_new_connection)
-        if not self._server.listen(SERVER_NAME):
+        if not self._server.listen(self._name):
             log.warning("单实例监听失败（%s），继续启动", self._server.errorString())
         return True
 
@@ -63,4 +65,4 @@ class SingleInstance(QObject):
         if self._server is not None:
             self._server.close()
             self._server = None
-        QLocalServer.removeServer(SERVER_NAME)
+        QLocalServer.removeServer(self._name)

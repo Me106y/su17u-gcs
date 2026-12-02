@@ -1,5 +1,6 @@
-"""单实例保护（离屏）。"""
+"""单实例保护（离屏，使用独立服务名避免与正在运行的 GUI 冲突）。"""
 import os
+import uuid
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -20,13 +21,18 @@ def _app():
     return _APP
 
 
+def _name() -> str:
+    return "SU17U-GCS-test-" + uuid.uuid4().hex
+
+
 def test_second_instance_is_rejected():
     _app()
+    name = _name()
     activated = []
-    first = SingleInstance(lambda: activated.append(1))
+    first = SingleInstance(lambda: activated.append(1), server_name=name)
     assert first.acquire() is True
     try:
-        second = SingleInstance()
+        second = SingleInstance(server_name=name)
         assert second.acquire() is False      # 检测到已有实例
     finally:
         first.release()
@@ -34,9 +40,10 @@ def test_second_instance_is_rejected():
 
 def test_can_acquire_again_after_release():
     _app()
-    first = SingleInstance()
+    name = _name()
+    first = SingleInstance(server_name=name)
     assert first.acquire() is True
     first.release()
-    again = SingleInstance()
+    again = SingleInstance(server_name=name)
     assert again.acquire() is True
     again.release()
