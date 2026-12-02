@@ -44,3 +44,36 @@
 1. 检查/修复 MID360 雷达（发现是否选装、雷达供电、网线与机载电脑的连接），恢复后即可定点悬停；
 2. 或到户外启用 GPS（GPS_1_CONFIG 改为对应串口），用 GPS 定点飞行；
 3. 定位恢复后，再把定向悬停/自动起飞降落接入 SU17-GCS。
+
+## 2026-12-02 定位源与 GPS 配置（续）
+
+### MID360 雷达排查结论
+
+- 机载配置的雷达 IP `192.168.1.100` 从机载电脑与笔记本均 ping 不通；
+- 机载网段扫描（192.168.1.0/24）只发现 `.88`（机载）、`.99`（吊舱/图传）、`.123`（笔记本）、`.200`（图传管理口），**没有雷达**；
+- 用 `tools/start_mid360.py` 启动机载已有 launch 后，节点 `/livox_lidar_publisher2 /laserMapping /fliter_points /tf_MID360` 能起来，但 `/livox/lidar` 无数据、`/Odometry` 无输出，EKF 仍无水平位置；
+- 结论：**MID360 雷达未上电/未接入/未选装**。按发货清单，MID360 属于「SU17-GPS-MID360科研版」选配包。需检查：顶部是否安装雷达、雷达网线与供电、雷达指示灯。
+
+### GPS 定位源已切换到飞控生效
+
+通过官方协议 ParamSettings（等同官方 GCS「定位源切换」）写入并通过 uav_control 应用到飞控：
+
+| 参数 | 值 |
+|---|---|
+| control/location_source | 4 (GPS) |
+| EKF2_AID_MASK | 1 (GPS) |
+| EKF2_HGT_MODE | 1 (GPS) |
+| COM_ARM_WO_GPS | 0 |
+| EKF2_RNG_AID | 1 |
+| GPS_1_CONFIG | 201 |
+
+验证结果：`SYS_STATUS GPS enabled=True`（GPS 驱动已启动），室内卫星数 0（正常，需到室外）。
+注意：切到 GPS 后 `COM_ARM_WO_GPS=0`，室内无 GPS 时将**无法解锁**；室内手动飞需切回 MID360（雷达需先恢复）。
+
+### 新增工具
+
+- `tools/switch_location_source.py --source gps|mid360|vins|bsa_slam|rtk`
+  复刻官方定位源切换（ParamSettings），同时写 control/location_source 与 px4_params；
+- `tools/start_mid360.py` / `--stop` / `--status`
+  通过 SSH 启停机载已有 MID360 launch（不修改机载代码）；
+- SU17-GCS 界面的「切换定位源」也已同步写入 PX4 预设参数（`app/core/location_source.py`）。

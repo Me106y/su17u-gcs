@@ -553,10 +553,21 @@ class FlightService(QObject):
             except (TypeError, ValueError):
                 return {"ok": False, "reason": f"未知定位源: {name_or_id}"}
         self.flight_log.event("switch_location_source", id=sid, name=name)
-        self.link.set_ros_param("/uav_control_main_1/control/location_source", sid, 1)  # type 1 = INT
+        # 1) ROS 参数：control/location_source + px4_params 预设 + enable_px4_params_load
+        from app.core import location_source as loc
+
+        writes = loc.ros_param_writes(name)
+        for pname, pvalue, ptype in writes:
+            self.link.set_ros_param(pname, pvalue, ptype)
+        # 2) 重新搜索参数，确认机载已应用
         self.link.request_param_search("location_source")
-        self._alert("warn", f"已请求切换定位源为 {name}（id={sid}），请确认定位数据正常", dedupe_s=0)
-        return {"ok": True, "id": sid, "name": name}
+        px4 = loc.PRESETS[name]["px4"]
+        self._alert("warn",
+                    f"已请求切换定位源为 {name}（id={sid}），同时写入 PX4 预设 "
+                    f"{', '.join(f'{k}={v}' for k, v in px4.items())}；"
+                    "机载会写入飞控（必要时自动重启飞控），请确认定位数据正常",
+                    dedupe_s=0)
+        return {"ok": True, "id": sid, "name": name, "px4": px4}
 
     def refresh_params(self) -> Dict[str, Any]:
         if self.link_mode != "prometheus":
