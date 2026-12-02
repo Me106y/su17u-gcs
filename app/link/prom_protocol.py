@@ -149,6 +149,32 @@ def p_lat_lon_alt(lat: float, lon: float, alt_rel: float, command_id: int = 1) -
     return p
 
 
+def p_uav_setup(cmd: int = 0, arming: bool = False, px4_mode: str = "",
+               control_state: str = "") -> Dict[str, Any]:
+    """MSG 109 UAVSetup：模拟遥控器动作。
+
+    cmd: 0 ARMING / 1 SET_PX4_MODE / 2 REBOOT_PX4 / 3 SET_CONTROL_MODE
+    control_state: INIT / RC_POS_CONTROL / COMMAND_CONTROL / LAND_CONTROL
+    """
+    return {"cmd": cmd, "arming": bool(arming), "px4_mode": str(px4_mode or ""),
+            "control_state": str(control_state or "")}
+
+
+def p_arming(on: bool = True) -> Dict[str, Any]:
+    """MSG 109 解锁/上锁（由机载 uav_control 调用 mavros/cmd/arming）。"""
+    return p_uav_setup(cmd=0, arming=bool(on))
+
+
+def p_control_mode(state: str) -> Dict[str, Any]:
+    """MSG 109 切换机载控制状态（如 COMMAND_CONTROL）。"""
+    return p_uav_setup(cmd=3, control_state=str(state))
+
+
+def p_init_pos_hover(command_id: int = 1) -> Dict[str, Any]:
+    """初始点起飞悬停（Agent_CMD=1，飞到起飞点上方 Takeoff_height 并悬停）。"""
+    return p_uav_command(agent_cmd=1, move_mode=0, command_id=command_id)
+
+
 def p_hover_current(command_id: int = 1) -> Dict[str, Any]:
     """当前点悬停（Agent_CMD=2，官方 GCS 的"停止/悬停"，不是降落）。"""
     return p_uav_command(agent_cmd=2, move_mode=0, command_id=command_id)

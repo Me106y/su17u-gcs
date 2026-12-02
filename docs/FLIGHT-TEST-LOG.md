@@ -77,3 +77,44 @@
 - `tools/start_mid360.py` / `--stop` / `--status`
   通过 SSH 启停机载已有 MID360 launch（不修改机载代码）；
 - SU17-GCS 界面的「切换定位源」也已同步写入 PX4 预设参数（`app/core/location_source.py`）。
+
+
+## 2026-12-02 界面简化为三个飞行按钮 + 自动起飞
+
+### UI 调整
+
+任务面板改为「飞行控制」，只保留三个按钮：**起飞 / 悬停 / 降落**。
+删除了：校验、上传航点、清除航点、检查清单、云台锁定。
+
+### 一键起飞（自动起飞）流程
+
+点「起飞」后由地面站自动完成（无需手动推油门）：
+
+1. `UAVSETUP(ARMING, arming=true)` → 机载 uav_control 通过 mavros 解锁；
+2. 等待遥测 `armed=true`（最多 8 秒）；
+3. `UAVSETUP(SET_CONTROL_MODE, "COMMAND_CONTROL")` → 等待控制状态切换（最多 6 秒）；
+4. `UAVCOMMAND(Agent_CMD=1 Init_Pos_Hover)` → 飞到机载设定的 Takeoff_height 并悬停。
+
+安全守卫（`app/core/flight_cmd.py`）：
+
+- 必须链路已连接、Prometheus 模式；
+- 必须未解锁（已解锁时提示无需自动起飞）；
+- 电量 ≥40%；
+- 定位有效：`odom_valid=true`，或 GPS/RTK 下 `fix_type>=3 且卫星>=6`；
+- 控制状态不能是 LAND_CONTROL；
+- 需要二次确认弹窗（场地/人员/SWC/SWB 备份提示）。
+
+注意：自动起飞依赖机载 `uav_control` 的 Init_Pos_Hover，起飞高度取自机载配置
+（MID360 配置 `Takeoff_height: 1.0`；视觉配置 `0.6`）。
+
+### 悬停 / 降落
+
+- 两个按钮仅在「已解锁 + COMMAND_CONTROL（SWB 最下）」时可点；
+- 悬停 = Current_Pos_Hover（当前位置定点悬停）；
+- 降落 = Land（机载切 AUTO.LAND 自动下降）；
+- 遥控器仍是安全兜底：SWB 回最上改手动，SWC 下拨紧急停桨。
+
+### 待验证
+
+- 以上自动起飞/悬停/降落需在**定位有效**（户外 GPS fix≥3 且 ≥6 星，或 MID360 恢复）时真机验证；
+- 当前飞机未上电，GPS 已配置但室内无星、MID360 雷达不在线。

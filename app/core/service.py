@@ -32,7 +32,7 @@ _TEXT_LEVELS = {0: "info", 1: "warn", 2: "critical", 3: "critical"}
 
 _TELEM_FIELDS = {"ts", "connected", "lat", "lon", "alt_rel", "alt_msl", "groundspeed",
                  "roll", "pitch", "yaw", "battery_voltage", "battery_pct", "satellites",
-                 "fix_type", "mode", "armed", "source", "location_source"}
+                 "fix_type", "mode", "armed", "source", "location_source", "odom_valid"}
 
 
 class FlightService(QObject):
@@ -501,6 +501,79 @@ class FlightService(QObject):
             self.link.land()
         self._alert("warn", f"已发送【{describe(action)}】指令", dedupe_s=0)
         return {"ok": True, "action": action, "name": describe(action)}
+
+    # ------------------------------------------------------------------
+    # 一键起飞：UAVSETUP 解锁 → SET_CONTROL_MODE(COMMAND_CONTROL) → Init_Pos_Hover
+    # ------------------------------------------------------------------
+    def takeoff(self) -> Dict[str, Any]:
+        """自动起飞到机载 Takeoff_height 并悬停（需定位有效）。"""
+        from app.core.flight_cmd import check_flight_command, describe
+
+        t = self.state.telemetry
+        reason = check_flight_command(
+            "takeoff", self.link_mode, bool(t.connected), bool(t.armed),
+            self.prom_control.get("control_state_name") or self.prom_control.get("control_state"),
+            battery_pct=t.battery_pct,
+            location_source=t.location_source,
+            fix_type=t.fix_type or 0,
+            satellites=t.satellites or 0,
+            odom_valid=t.odom_valid,
+        )
+        if reason:
+            self._alert("warn", f"自动起飞被拒绝：{reason}", dedupe_s=0)
+            return {"ok": False, "reason": reason}
+        self.flight_log.event("takeoff_request", battery_pct=t.battery_pct,
+                              location_source=t.location_source)
+        self._alert("warn", "开始自动起飞：解锁 → 切 COMMAND_CONTROL → 起飞到设定高度", dedupe_s=0)
+        th = threading.Thread(target=self._takeoff_worker, name="takeoff", daemon=True)
+        th.start()
+        return {"ok": True, "action": "takeoff", "name": describe("takeoff"),
+                "message": "正在自动起飞"}
+
+    def _takeoff_worker(self) -> None:
+        link = self.link
+        t = self.state.telemetry
+        try:
+            link.arm(True)
+        except Exception:  # noqa: BLE001
+            log.exception("发送解锁失败")
+            self._alert("error", "自动起飞失败：无法发送解锁指令", dedupe_s=0)
+            return
+        deadline = time.time() + 8.0
+        while time.time() < deadline and not self.state.telemetry.armed:
+            time.sleep(0.2)
+        if not self.state.telemetry.armed:
+            self._alert("error",
+                        "自动起飞失败：飞控未解锁（检查 SWC 是否在最上、GPS fix/卫星数、"
+                        "电池电压、是否有未通过的飞行前检查）", dedupe_s=0)
+            return
+        self._alert("info", "已解锁，切换到 COMMAND_CONTROL…", dedupe_s=0)
+        try:
+            link.set_control_mode("COMMAND_CONTROL")
+        except Exception:  # noqa: BLE001
+            log.exception("发送控制模式失败")
+        deadline = time.time() + 6.0
+        while time.time() < deadline:
+            name = str(self.prom_control.get("control_state_name")
+                       or self.prom_control.get("control_state") or "")
+            if name == "COMMAND_CONTROL":
+                break
+            time.sleep(0.2)
+        name = str(self.prom_control.get("control_state_name")
+                   or self.prom_control.get("control_state") or "")
+        if name != "COMMAND_CONTROL":
+            self._alert("error",
+                        f"自动起飞失败：已解锁但未进入 COMMAND_CONTROL（当前 {name or '未知'}），"
+                        "可继续用遥控器手动起飞，或把 SWB 拨到最下后点「起飞」重试", dedupe_s=0)
+            return
+        try:
+            link.init_pos_hover()
+        except Exception:  # noqa: BLE001
+            log.exception("发送起飞指令失败")
+            self._alert("error", "自动起飞失败：发送起飞指令异常", dedupe_s=0)
+            return
+        self.flight_log.event("takeoff_sent")
+        self._alert("info", "已发送自动起飞指令（飞到设定高度后自动悬停）", dedupe_s=0)
 
     def hover(self) -> Dict[str, Any]:
         return self.flight_command("hover")

@@ -80,7 +80,6 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.mission_panel)
         self.setCentralWidget(wrapper)
 
-        self.map_view.targetClicked.connect(self.mission_panel.set_target)
 
         self.status_label = QLabel("初始化…")
         self.status_label.setFont(QFont("Consolas", 9))
@@ -109,11 +108,6 @@ class MainWindow(QMainWindow):
         self.act_video_source = QAction("视频源…", self)
         self.act_video_source.triggered.connect(self._on_video_source)
         tb.addAction(self.act_video_source)
-
-        tb.addSeparator()
-        self.act_mission = QAction("设点飞行", self)
-        self.act_mission.triggered.connect(lambda: self.mission_panel.lat.setFocus())
-        tb.addAction(self.act_mission)
 
         tb.addSeparator()
         tb.addWidget(QLabel(" 链路: "))

@@ -34,17 +34,53 @@ def control_state_name(value) -> str:
         return str(value)
 
 
+def position_ready(location_source: Optional[str], fix_type: int, satellites: int,
+                   odom_valid: Optional[bool]) -> bool:
+    """定位是否可用于位置控制（悬停/自动起飞）。"""
+    if odom_valid is True:
+        return True
+    if str(location_source or "").upper() in ("GPS", "RTK"):
+        try:
+            return int(fix_type) >= 3 and int(satellites) >= 6
+        except (TypeError, ValueError):
+            return False
+    return False
+
+
 def check_flight_command(action: str, link_mode: str, connected: bool, armed: bool,
-                         control_state: Optional[object]) -> Optional[str]:
-    """返回 None 表示允许执行；否则返回拒绝原因。"""
-    if action not in ("hover", "land"):
+                         control_state: Optional[object], *,
+                         battery_pct: Optional[int] = None,
+                         location_source: Optional[str] = None,
+                         fix_type: int = 0, satellites: int = 0,
+                         odom_valid: Optional[bool] = None) -> Optional[str]:
+    """返回 None 表示允许执行；否则返回拒绝原因。
+
+    action: takeoff / hover / land
+    """
+    if action not in ("takeoff", "hover", "land"):
         return f"未知指令: {action}"
     if link_mode != "prometheus":
         return "仅 Prometheus 官方协议模式支持悬停/降落"
     if not connected:
         return "链路未连接，无法发送指令"
+    if action == "takeoff":
+        if armed:
+            return "无人机已解锁，无需自动起飞（可直接推油门或点「悬停」）"
+        if battery_pct is not None and 0 <= int(battery_pct) < 40:
+            return f"电量过低（{battery_pct}% < 40%），禁止自动起飞"
+        if not position_ready(location_source, fix_type, satellites, odom_valid):
+            src = str(location_source or "未知")
+            if src.upper() in ("GPS", "RTK"):
+                return (f"定位未就绪：{src} 当前 {satellites} 星 / fix={fix_type}，"
+                        "自动起飞需要 fix≥3 且卫星≥6（GPS 需在室外空旷处）")
+            return (f"定位未就绪：定位源 {src} 无有效位置估计（odom invalid），"
+                    "请先启动 MID360/视觉定位并确认位置有效")
+        name = control_state_name(control_state)
+        if name == "LAND_CONTROL":
+            return "当前处于降落模式（LAND_CONTROL），无法自动起飞"
+        return None
     if not armed:
-        return "无人机未解锁：请先用遥控器把 SWA 拨到最下方保持 2 秒解锁"
+        return "无人机未解锁：请先用遥控器把 SWA 拨到最下方保持 2 秒解锁，或点「起飞」自动解锁"
     name = control_state_name(control_state)
     if name != "COMMAND_CONTROL":
         if action == "land":
@@ -57,7 +93,7 @@ def check_flight_command(action: str, link_mode: str, connected: bool, armed: bo
 
 
 def describe(action: str) -> str:
-    return {"hover": "当前点悬停", "land": "自动降落"}.get(action, action)
+    return {"takeoff": "自动起飞（到 1m 悬停）", "hover": "当前点悬停", "land": "自动降落"}.get(action, action)
 
 
 def summary(action: str) -> Dict[str, object]:

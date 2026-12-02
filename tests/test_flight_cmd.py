@@ -34,3 +34,59 @@ def test_control_state_name():
     assert control_state_name(0) == "INIT"
     assert control_state_name(2) == "COMMAND_CONTROL"
     assert control_state_name("COMMAND_CONTROL") == "COMMAND_CONTROL"
+
+
+def test_takeoff_requires_valid_position_gps():
+    reason = check_flight_command("takeoff", "prometheus", True, False, "INIT",
+                                  battery_pct=80, location_source="GPS",
+                                  fix_type=0, satellites=0)
+    assert "定位未就绪" in reason
+
+
+def test_takeoff_rejected_when_armed():
+    reason = check_flight_command("takeoff", "prometheus", True, True, "COMMAND_CONTROL",
+                                  battery_pct=80, location_source="GPS",
+                                  fix_type=3, satellites=10)
+    assert "已解锁" in reason
+
+
+def test_takeoff_rejected_low_battery():
+    reason = check_flight_command("takeoff", "prometheus", True, False, "INIT",
+                                  battery_pct=20, location_source="GPS",
+                                  fix_type=3, satellites=10)
+    assert "电量" in reason
+
+
+def test_takeoff_allowed_with_gps_fix():
+    assert check_flight_command("takeoff", "prometheus", True, False, "INIT",
+                                battery_pct=80, location_source="GPS",
+                                fix_type=3, satellites=10) is None
+
+
+def test_takeoff_allowed_with_odom_valid():
+    assert check_flight_command("takeoff", "prometheus", True, False, "INIT",
+                                battery_pct=80, location_source="MID360",
+                                odom_valid=True) is None
+
+
+def test_takeoff_rejected_when_odom_invalid_vision():
+    reason = check_flight_command("takeoff", "prometheus", True, False, "INIT",
+                                  battery_pct=80, location_source="MID360",
+                                  odom_valid=False)
+    assert "定位未就绪" in reason
+
+
+def test_takeoff_rejected_in_land_control():
+    reason = check_flight_command("takeoff", "prometheus", True, False, "LAND_CONTROL",
+                                  battery_pct=80, location_source="GPS",
+                                  fix_type=3, satellites=10)
+    assert "降落" in reason
+
+
+def test_position_ready_rules():
+    from app.core.flight_cmd import position_ready
+    assert position_ready("GPS", 3, 6, None) is True
+    assert position_ready("GPS", 2, 20, None) is False
+    assert position_ready("GPS", 3, 5, None) is False
+    assert position_ready("MID360", 0, 0, True) is True
+    assert position_ready("MID360", 0, 0, False) is False

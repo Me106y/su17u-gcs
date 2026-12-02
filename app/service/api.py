@@ -238,16 +238,16 @@ def create_app(service: FlightService, cfg: Config) -> FastAPI:
         return res
 
     @app.post("/api/v1/flight/command", tags=["任务"],
-              summary="悬停 / 降落（需已解锁 + SWB 拨到最下 COMMAND_CONTROL）")
+              summary="起飞 / 悬停 / 降落（自动起飞需定位有效；悬停/降落需已解锁 + COMMAND_CONTROL）")
     def flight_command(req: FlightCommandRequest) -> Dict[str, Any]:
         if not req.confirm:
             raise HTTPException(400, detail={"code": "CONFIRM_REQUIRED",
                                              "message": "需要 confirm=true"})
         action = req.action.strip().lower()
-        if action not in ("hover", "land"):
+        if action not in ("takeoff", "hover", "land"):
             raise HTTPException(400, detail={"code": "BAD_REQUEST",
-                                             "message": "action 必须是 hover 或 land"})
-        res = service.flight_command(action)
+                                             "message": "action 必须是 takeoff / hover / land"})
+        res = service.takeoff() if action == "takeoff" else service.flight_command(action)
         if not res.get("ok"):
             raise HTTPException(409, detail={"code": "REJECTED", "message": res.get("reason", "")})
         return res

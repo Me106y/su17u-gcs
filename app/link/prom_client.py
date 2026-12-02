@@ -62,7 +62,7 @@ class PromClient(QThread):
             "connected": False, "lat": None, "lon": None, "alt_rel": None, "alt_msl": None,
             "groundspeed": None, "roll": None, "pitch": None, "yaw": None,
             "battery_voltage": None, "battery_pct": None, "satellites": None, "fix_type": None,
-            "mode": None, "armed": None, "source": "prometheus",
+            "mode": None, "armed": None, "source": "prometheus", "odom_valid": None,
         }
 
     # ------------------------------------------------------------------
@@ -82,6 +82,18 @@ class PromClient(QThread):
     def hover(self) -> None:
         """当前点悬停（Agent_CMD=2）。"""
         self._enqueue(("hover", None))
+
+    def arm(self, on: bool = True) -> None:
+        """解锁/上锁（UAVSETUP ARMING，由机载 uav_control 调 mavros）。"""
+        self._enqueue(("setup", proto.p_arming(on)))
+
+    def set_control_mode(self, state: str) -> None:
+        """切换机载控制状态（UAVSETUP SET_CONTROL_MODE，如 COMMAND_CONTROL）。"""
+        self._enqueue(("setup", proto.p_control_mode(state)))
+
+    def init_pos_hover(self) -> None:
+        """初始点起飞到 Takeoff_height 并悬停（Agent_CMD=1）。"""
+        self._enqueue(("init_hover", None))
 
     def land(self) -> None:
         """自动降落（Agent_CMD=3）。"""
@@ -167,6 +179,12 @@ class PromClient(QThread):
                 self._cmd_id += 1
                 self._send(proto.MsgId.UAVCOMMAND, proto.p_hover_current(command_id=self._cmd_id))
                 self.missionEvent.emit({"type": "cleared", "result": 0})
+            elif kind == "setup" and data:
+                self._send(proto.MsgId.UAVSETUP, data)
+            elif kind == "init_hover":
+                self._cmd_id += 1
+                self._send(proto.MsgId.UAVCOMMAND, proto.p_init_pos_hover(command_id=self._cmd_id))
+                self.textInfo.emit({"level": 0, "message": "已发送自动起飞（初始点悬停）"})
             elif kind == "param_set" and data:
                 ok = self._send(proto.MsgId.PARAMSETTINGS, proto.p_param_set(data))
                 self.textInfo.emit({"level": 0 if ok else 2,

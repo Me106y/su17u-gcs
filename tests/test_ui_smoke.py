@@ -31,15 +31,16 @@ def test_main_window_builds_and_swagger_action(tmp_path, monkeypatch):
         assert win.windowTitle() == "SU17U-GCS"
         # 工具栏 connect(self._xxx) 的每个方法必须真实存在
         assert hasattr(win, "_open_swagger")
-        # 悬停/降落/云台锁定 三个按钮应在任务面板同一行
+        # 只保留 起飞/悬停/降落 三个飞行按钮
         panel = win.mission_panel
+        assert hasattr(panel, "btn_takeoff") and panel.btn_takeoff.text() == "起飞"
         assert hasattr(panel, "btn_hover") and panel.btn_hover.text() == "悬停"
         assert hasattr(panel, "btn_land") and panel.btn_land.text() == "降落"
-        assert hasattr(panel, "btn_gimbal") and panel.btn_gimbal.text() == "云台锁定"
-        # 与「清除航点」同一父容器（同一个按钮行）
-        assert panel.btn_hover.parent() is panel.btn_clear.parent()
-        assert panel.btn_land.parent() is panel.btn_clear.parent()
-        assert panel.btn_gimbal.parent() is panel.btn_clear.parent()
+        for gone in ("btn_check", "btn_upload", "btn_clear", "btn_checklist", "btn_gimbal"):
+            assert not hasattr(panel, gone), gone
+        # 三个按钮在同一行（同一父容器）
+        assert panel.btn_takeoff.parent() is panel.btn_hover.parent()
+        assert panel.btn_hover.parent() is panel.btn_land.parent()
         # 触发「API 文档」：不应抛异常，且 URL 指向 /docs
         opened = {}
         monkeypatch.setattr("app.ui.main_window.QDesktopServices.openUrl",

@@ -29,6 +29,7 @@ class Telemetry:
     armed: bool = False
     source: str = "mavlink"
     location_source: Optional[str] = None
+    odom_valid: Optional[bool] = None   # 机载定位是否有效（UAVSTATE.odom_valid）
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
