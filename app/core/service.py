@@ -92,6 +92,7 @@ class FlightService(QObject):
         self._gps_job: Optional[GpsEnabler] = None
         self.gps_last: Dict[str, Any] = {}
         self.rc_state: Dict[str, Any] = {}
+        self._prom_hb_ts: float = 0.0
         self.rc_monitor: Optional[RcMonitor] = None
 
     # ------------------------------------------------------------------
@@ -341,6 +342,21 @@ class FlightService(QObject):
                 msg = (f"当前无 GPS 定位（{t.get('satellites')} 星，定位源 {loc_src or '未知'}）："
                        "界面经纬度为局部定位推算值，不可用于导航/设点飞行")
             self._alert("warn", msg, dedupe_s=60.0)
+        # 官方协议模式：没连上/心跳超时 → 提示检查网线/电源
+        if self.link_mode == "prometheus":
+            if self._prom_hb_ts > 0:
+                age = time.time() - self._prom_hb_ts
+                if age > 5.0:
+                    self._alert("warn",
+                                f"机载链路中断（{age:.0f}s 未收到心跳）："
+                                "请检查网线是否插好、图传模块与飞机是否上电",
+                                dedupe_s=30.0)
+                else:
+                    self._prom_hb_ts = time.time()
+            elif not t["connected"]:
+                self._alert("warn",
+                            "机载链路未连接：请检查网线是否插好、图传模块与飞机是否上电",
+                            dedupe_s=30.0)
         if t["battery_pct"] is not None and 0 <= t["battery_pct"] < self.cfg.low_battery_pct:
             self._alert("critical", f"电量低：{t['battery_pct']}%")
         # 录制中磁盘空间检查（PRD FR-2：空间不足告警并停止录制）
@@ -453,6 +469,7 @@ class FlightService(QObject):
         self.scriptsChanged.emit(list(scripts))
 
     def _on_heartbeat(self, hb: Dict[str, Any]) -> None:
+        self._prom_hb_ts = time.time()
         self.prom_heartbeat = dict(hb)
 
     def _on_gimbal_state(self, state: Dict[str, Any]) -> None:

@@ -76,8 +76,12 @@ class StatusPanel(QWidget):
         t = snap.get("telemetry", {})
         v = snap.get("video", {})
         s = self._labels
-        s["link"].setText("已连接" if t.get("connected") else "未连接")
-        s["link"].setStyleSheet("color:#2e9e4f;" if t.get("connected") else "color:#c0392b;")
+        if t.get("connected"):
+            s["link"].setText("已连接")
+            s["link"].setStyleSheet("color:#2e9e4f;")
+        else:
+            s["link"].setText("未连接（检查网线/飞机电源）")
+            s["link"].setStyleSheet("color:#c0392b; font-weight:bold;")
         s["mode"].setText(str(t.get("mode", "--")))
         armed = bool(t.get("armed"))
         s["armed"].setText("ARMED" if armed else "DISARMED")
