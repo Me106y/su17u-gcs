@@ -166,6 +166,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     from PyQt5.QtWidgets import QApplication
 
     from app.core.service import FlightService
+    from app.core.single_instance import SingleInstance
     from app.ui.main_window import MainWindow
 
     app = QApplication(sys.argv if argv is None else [sys.argv[0], *argv])
@@ -183,14 +184,39 @@ def main(argv: Optional[list[str]] = None) -> int:
     except Exception:  # noqa: BLE001
         pass
 
+    window = MainWindow.__new__(MainWindow)  # 占位，稍后真正创建
+    activate_holder = {}
+
+    def _activate_existing() -> None:
+        win = activate_holder.get("window")
+        if win is not None:
+            win.showNormal()
+            win.raise_()
+            win.activateWindow()
+
+    # 普通 GUI 启动才做单实例保护（--selftest / --shot 为无界面工具，允许独立运行）
+    guard = None
+    if not args.selftest and not args.shot:
+        guard = SingleInstance(_activate_existing)
+        if not guard.acquire():
+            log.info("SU17-GCS 已在运行，本进程退出并切换到已有窗口")
+            return 0
+
     service = FlightService(cfg)
     server = None if args.no_api else _start_api(service, cfg)
 
     window = MainWindow(service, cfg)
+    activate_holder["window"] = window
     if args.selftest:
         window.hide()
     else:
         window.show()
+    if guard is not None and not args.selftest:
+        try:
+            window.raise_()
+            window.activateWindow()
+        except Exception:  # noqa: BLE001
+            pass
     service.start()
 
     if args.selftest:
@@ -208,6 +234,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         service.stop()
     except Exception:  # noqa: BLE001
         log.exception("退出清理失败")
+    if guard is not None:
+        guard.release()
     if args.selftest:
         ok = getattr(app, "_selftest_ok", None)
         log.info("只读自检退出，结果=%s", ok)
