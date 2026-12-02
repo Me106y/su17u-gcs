@@ -182,7 +182,9 @@ class RcMonitor(QThread):
                     if msg.get_type() != "RC_CHANNELS":
                         continue
                     last_emit = time.time()
-                    snap = build_rc_snapshot(list(msg.chan_raw)[:msg.chancount], mapping, True)
+                    # MAVLink RC_CHANNELS 是 chan1_raw..chan18_raw，不是 chan_raw
+                    channels = [getattr(msg, f"chan{i}_raw", 0) for i in range(1, 19)]
+                    snap = build_rc_snapshot(channels[:int(msg.chancount or 18)], mapping, True)
                     self.rcUpdated.emit(snap)
             except Exception:  # noqa: BLE001
                 log.debug("RC 监视异常", exc_info=True)
