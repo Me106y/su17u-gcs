@@ -32,3 +32,7 @@ logs/
 
 # 桌面/项目内快捷方式（每台机器生成，用 tools/make_shortcuts.ps1 重建）
 *.lnk
+
+# 临时 SSH 输出
+tools/_*.txt
+
